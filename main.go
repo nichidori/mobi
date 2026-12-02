@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/nichidori/mobi/internal/cli"
 )
 
 func main() {
-	os.Exit(cli.Run(os.Args[1:]))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	os.Exit(cli.Run(ctx, os.Args[1:]))
 }

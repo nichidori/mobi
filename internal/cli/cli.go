@@ -2,20 +2,28 @@
 package cli
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"text/tabwriter"
 
+	"github.com/nichidori/mobi/internal/config"
+	"github.com/nichidori/mobi/internal/execx"
+	"github.com/nichidori/mobi/internal/mobile"
+	"github.com/nichidori/mobi/internal/mobile/android"
+	"github.com/nichidori/mobi/internal/mobile/ios"
 	"github.com/nichidori/mobi/internal/version"
 )
 
-const usage = `mobi is a command line tool.
+const usage = `mobi is a command line tool for controlling mobile devices.
 
 Usage:
   mobi <command> [flags]
 
 Commands:
+  devices   List connected devices
   version   Print version information
   help      Print this help text
 
@@ -23,16 +31,63 @@ Flags:
   -h, -help   Print this help text
 `
 
-// Run executes the CLI with args (excluding the program name) and returns an
-// exit code.
-func Run(args []string) int {
-	return run(args, os.Stdout, os.Stderr)
+const devicesUsage = `Usage:
+  mobi devices
+
+List connected Android devices and iOS simulators. The selected device is
+marked with *.
+`
+
+type controller interface {
+	ListDevices(ctx context.Context) mobile.ListResult
+	SelectedID() (string, error)
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("mobi", flag.ContinueOnError)
+// Run executes the CLI with args (excluding the program name) and returns an
+// exit code.
+func Run(ctx context.Context, args []string) int {
+	path, err := config.DefaultPath()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mobi: %v\n", err)
+		return 1
+	}
+
+	runner := execx.OS{}
+	service := mobile.NewService(
+		config.NewStore(path),
+		android.New(runner),
+		ios.New(runner),
+	)
+
+	return run(ctx, args, os.Stdout, os.Stderr, service)
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	case "version":
+		fmt.Fprintf(stdout, "mobi %s (commit %s, built %s)\n", version.Version, version.Commit, version.Date)
+		return 0
+	case "devices":
+		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
+	default:
+		fmt.Fprintf(stderr, "mobi: unknown command %q\n\n", args[0])
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+}
+
+func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	flags := flag.NewFlagSet("mobi devices", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.Usage = func() { fmt.Fprint(stderr, usage) }
+	flags.Usage = func() { fmt.Fprint(stderr, devicesUsage) }
 
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -40,23 +95,44 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-
-	rest := flags.Args()
-	if len(rest) == 0 {
-		fmt.Fprint(stdout, usage)
-		return 0
-	}
-
-	switch rest[0] {
-	case "help":
-		fmt.Fprint(stdout, usage)
-		return 0
-	case "version":
-		fmt.Fprintf(stdout, "mobi %s (commit %s, built %s)\n", version.Version, version.Commit, version.Date)
-		return 0
-	default:
-		fmt.Fprintf(stderr, "mobi: unknown command %q\n\n", rest[0])
-		fmt.Fprint(stderr, usage)
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "mobi devices: unexpected argument %q\n\n", flags.Arg(0))
+		fmt.Fprint(stderr, devicesUsage)
 		return 2
 	}
+
+	result := ctrl.ListDevices(ctx)
+	for _, warning := range result.Warnings {
+		fmt.Fprintf(stderr, "mobi: warning: %v\n", warning)
+	}
+
+	selected, err := ctrl.SelectedID()
+	if err != nil {
+		fmt.Fprintf(stderr, "mobi: warning: read selected device: %v\n", err)
+	}
+
+	if len(result.Devices) == 0 {
+		if result.Ready == 0 {
+			fmt.Fprintln(stderr, "mobi: no supported platform tools found")
+			return 1
+		}
+		fmt.Fprintln(stdout, "No devices found.")
+		return 0
+	}
+
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  ID\tPLATFORM\tNAME\tSTATE")
+	for _, device := range result.Devices {
+		marker := " "
+		if device.ID == selected {
+			marker = "*"
+		}
+		fmt.Fprintf(tw, "%s %s\t%s\t%s\t%s\n", marker, device.ID, device.Platform, device.Name, device.State)
+	}
+	if err := tw.Flush(); err != nil {
+		fmt.Fprintf(stderr, "mobi: write output: %v\n", err)
+		return 1
+	}
+
+	return 0
 }
