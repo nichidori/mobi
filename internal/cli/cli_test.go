@@ -89,8 +89,22 @@ func TestDevicesListsAndMarksSelected(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
-	if !strings.Contains(stdout, "* a1b2c3d4") {
-		t.Errorf("stdout = %q, want selected marker", stdout)
+	if !strings.HasPrefix(stdout, "ID") {
+		t.Errorf("stdout = %q, want table to start with ID and no left padding", stdout)
+	}
+
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("stdout has %d lines, want 3: %q", len(lines), stdout)
+	}
+	if strings.Contains(lines[0], "SELECTED") {
+		t.Errorf("header = %q, want no title for marker column", lines[0])
+	}
+	if !strings.HasSuffix(lines[1], "*") {
+		t.Errorf("selected row = %q, want trailing marker", lines[1])
+	}
+	if strings.HasSuffix(lines[2], "*") {
+		t.Errorf("unselected row = %q, want no trailing marker", lines[2])
 	}
 	if !strings.Contains(stdout, "Pixel 7") || !strings.Contains(stdout, "iPhone 15 Pro") {
 		t.Errorf("stdout = %q, want both device names", stdout)

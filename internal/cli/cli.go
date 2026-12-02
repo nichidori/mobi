@@ -131,13 +131,13 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 	}
 
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "  ID\tPLATFORM\tNAME\tSTATE")
+	fmt.Fprintln(tw, "ID\tPLATFORM\tNAME\tSTATE")
 	for _, device := range result.Devices {
-		marker := " "
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s", device.ID, device.Platform, device.Name, device.State)
 		if device.ID == selected {
-			marker = "*"
+			fmt.Fprint(tw, "\t*")
 		}
-		fmt.Fprintf(tw, "%s %s\t%s\t%s\t%s\n", marker, device.ID, device.Platform, device.Name, device.State)
+		fmt.Fprintln(tw)
 	}
 	if err := tw.Flush(); err != nil {
 		fmt.Fprintf(stderr, "mobi: write output: %v\n", err)
