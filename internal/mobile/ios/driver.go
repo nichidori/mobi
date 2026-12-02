@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/nichidori/mobi/internal/execx"
@@ -114,6 +116,75 @@ func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, bundleID s
 			return fmt.Errorf("simctl uninstall: %s", msg)
 		}
 		return fmt.Errorf("simctl uninstall: %w", err)
+	}
+	return nil
+}
+
+// Reset clears bundleID data and privacy permissions on a booted simulator.
+func (d *Driver) Reset(ctx context.Context, device mobile.Device, bundleID string) (mobile.ResetReport, error) {
+	var report mobile.ResetReport
+	if device.State != "Booted" {
+		return report, fmt.Errorf("device %s is %q; run \"xcrun simctl boot %s\" first", device.Name, device.State, device.Serial)
+	}
+	if _, err := d.runner.LookPath("xcrun"); err != nil {
+		return report, fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
+	}
+
+	// Best effort: the app may not be running.
+	_, _, _ = d.runner.Run(ctx, "xcrun", "simctl", "terminate", device.Serial, bundleID)
+
+	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "privacy", device.Serial, "reset", "all", bundleID)
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return report, fmt.Errorf("simctl privacy: %s", msg)
+		}
+		return report, fmt.Errorf("simctl privacy: %w", err)
+	}
+	report.PermissionsReset = -1
+
+	stdout, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "get_app_container", device.Serial, bundleID, "data")
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return report, fmt.Errorf("simctl get_app_container: %s", msg)
+		}
+		return report, fmt.Errorf("simctl get_app_container: %w", err)
+	}
+	if err := purgeContainer(strings.TrimSpace(string(stdout)), device.Serial); err != nil {
+		return report, err
+	}
+	report.DataCleared = true
+	return report, nil
+}
+
+func purgeContainer(container, udid string) error {
+	if container == "" {
+		return fmt.Errorf("clear data: simctl returned an empty container path")
+	}
+
+	abs, err := filepath.Abs(container)
+	if err != nil {
+		return fmt.Errorf("clear data: resolve container path: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return fmt.Errorf("clear data: resolve container path: %w", err)
+	}
+
+	marker := filepath.ToSlash(filepath.Join(
+		"CoreSimulator", "Devices", udid, "data", "Containers", "Data", "Application",
+	))
+	if !strings.Contains(filepath.ToSlash(resolved), "/"+marker+"/") {
+		return fmt.Errorf("clear data: refusing unsafe container path %q", resolved)
+	}
+
+	entries, err := os.ReadDir(resolved)
+	if err != nil {
+		return fmt.Errorf("clear data: read container: %w", err)
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(resolved, entry.Name())); err != nil {
+			return fmt.Errorf("clear data: remove %s: %w", entry.Name(), err)
+		}
 	}
 	return nil
 }

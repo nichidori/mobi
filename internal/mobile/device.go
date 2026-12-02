@@ -69,6 +69,14 @@ type Driver interface {
 	List(ctx context.Context) ([]Device, error)
 	Launch(ctx context.Context, device Device, pkg string) error
 	Uninstall(ctx context.Context, device Device, pkg string) error
+	Reset(ctx context.Context, device Device, pkg string) (ResetReport, error)
+}
+
+// ResetReport describes what a reset operation changed.
+type ResetReport struct {
+	DataCleared      bool
+	PermissionsReset int // -1 means all permissions were reset
+	Warnings         []error
 }
 
 // ListResult contains the merged device list and per-platform failures.
@@ -227,6 +235,21 @@ func (s *Service) Uninstall(ctx context.Context, pkg string) (Device, error) {
 		return Device{}, err
 	}
 	return device, nil
+}
+
+// Reset clears pkg data and permissions on the selected device.
+func (s *Service) Reset(ctx context.Context, pkg string) (Device, ResetReport, error) {
+	pkg = strings.TrimSpace(pkg)
+	if pkg == "" {
+		return Device{}, ResetReport{}, fmt.Errorf("package name is empty")
+	}
+
+	device, driver, err := s.selectedDriver(ctx)
+	if err != nil {
+		return Device{}, ResetReport{}, err
+	}
+	report, err := driver.Reset(ctx, device, pkg)
+	return device, report, err
 }
 
 func (s *Service) selectedDriver(ctx context.Context) (Device, Driver, error) {

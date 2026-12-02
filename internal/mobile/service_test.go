@@ -21,6 +21,10 @@ type fakeDriver struct {
 
 	uninstallErr  error
 	uninstallFunc func(Device, string) error
+
+	resetReport ResetReport
+	resetErr    error
+	resetFunc   func(Device, string) (ResetReport, error)
 }
 
 func (f fakeDriver) Platform() Platform {
@@ -43,6 +47,13 @@ func (f fakeDriver) Uninstall(_ context.Context, device Device, pkg string) erro
 		return f.uninstallFunc(device, pkg)
 	}
 	return f.uninstallErr
+}
+
+func (f fakeDriver) Reset(_ context.Context, device Device, pkg string) (ResetReport, error) {
+	if f.resetFunc != nil {
+		return f.resetFunc(device, pkg)
+	}
+	return f.resetReport, f.resetErr
 }
 
 func TestListDevicesSortsAndCollectsWarnings(t *testing.T) {
@@ -375,5 +386,75 @@ func TestUninstallEmptyPackage(t *testing.T) {
 	_, err := NewService(config.NewStore(filepath.Join(t.TempDir(), "config.json"))).Uninstall(context.Background(), "  ")
 	if err == nil || !strings.Contains(err.Error(), "package name is empty") {
 		t.Fatalf("Uninstall() error = %v, want empty package error", err)
+	}
+}
+
+func TestResetDispatchesToDriver(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotPkg string
+	wantReport := ResetReport{DataCleared: true, PermissionsReset: 2}
+	driver := fakeDriver{
+		platform: PlatformAndroid,
+		devices:  []Device{{ID: "and1", Name: "Pixel 7", Platform: PlatformAndroid, Serial: "emulator-5554", State: "device"}},
+		resetFunc: func(_ Device, pkg string) (ResetReport, error) {
+			gotPkg = pkg
+			return wantReport, nil
+		},
+	}
+	service := NewService(store, driver)
+
+	device, report, err := service.Reset(context.Background(), " com.example ")
+	if err != nil {
+		t.Fatalf("Reset() error = %v", err)
+	}
+	if gotPkg != "com.example" {
+		t.Errorf("driver pkg = %q, want trimmed com.example", gotPkg)
+	}
+	if device.ID != "and1" {
+		t.Errorf("Reset() device = %+v, want and1", device)
+	}
+	if report.DataCleared != wantReport.DataCleared || report.PermissionsReset != wantReport.PermissionsReset {
+		t.Errorf("Reset() report = %+v, want %+v", report, wantReport)
+	}
+}
+
+func TestResetDriverErrorReturnsReport(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(
+		store,
+		fakeDriver{
+			platform:    PlatformAndroid,
+			devices:     []Device{{ID: "and1", Name: "Pixel", Platform: PlatformAndroid, State: "device"}},
+			resetReport: ResetReport{DataCleared: true},
+			resetErr:    errors.New("boom"),
+		},
+	)
+
+	_, report, err := service.Reset(context.Background(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Reset() error = %v, want driver error", err)
+	}
+	if !report.DataCleared {
+		t.Errorf("Reset() report = %+v, want data cleared retained", report)
+	}
+}
+
+func TestResetEmptyPackage(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	_, _, err := NewService(config.NewStore(filepath.Join(t.TempDir(), "config.json"))).Reset(context.Background(), "  ")
+	if err == nil || !strings.Contains(err.Error(), "package name is empty") {
+		t.Fatalf("Reset() error = %v, want empty package error", err)
 	}
 }

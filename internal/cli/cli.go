@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/nichidori/mobi/internal/config"
@@ -25,6 +26,7 @@ Usage:
 Commands:
   devices     List connected devices
   launch      Launch an app by package name
+  reset       Clear app data and permissions
   set         Select a device for subsequent commands
   uninstall   Uninstall an app by package name
   version     Print version information
@@ -61,12 +63,20 @@ Uninstall an app from the selected device. On Android this is a package name;
 on iOS Simulator it is a bundle identifier.
 `
 
+const resetUsage = `Usage:
+  mobi reset <packageName>
+
+Clear app data and reset permissions on the selected device. On Android this
+is a package name; on iOS Simulator it is a bundle identifier.
+`
+
 type controller interface {
 	ListDevices(ctx context.Context) mobile.ListResult
 	SelectedID() (string, error)
 	SelectDevice(ctx context.Context, id string) (mobile.Device, error)
 	Launch(ctx context.Context, pkg string) (mobile.Device, error)
 	Uninstall(ctx context.Context, pkg string) (mobile.Device, error)
+	Reset(ctx context.Context, pkg string) (mobile.Device, mobile.ResetReport, error)
 }
 
 // Run executes the CLI with args (excluding the program name) and returns an
@@ -105,6 +115,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
 	case "launch":
 		return cmdLaunch(ctx, args[1:], stdout, stderr, ctrl)
+	case "reset":
+		return cmdReset(ctx, args[1:], stdout, stderr, ctrl)
 	case "set":
 		return cmdSet(ctx, args[1:], stdout, stderr, ctrl)
 	case "uninstall":
@@ -233,6 +245,62 @@ func cmdUninstall(ctx context.Context, args []string, stdout, stderr io.Writer, 
 
 	fmt.Fprintf(stdout, "Uninstalled %s from %s (%s)\n", pkg, device.Name, device.ID)
 	return 0
+}
+
+func cmdReset(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	flags := flag.NewFlagSet("mobi reset", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, resetUsage) }
+
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() != 1 {
+		if flags.NArg() == 0 {
+			fmt.Fprintln(stderr, "mobi reset: missing package name")
+		} else {
+			fmt.Fprintf(stderr, "mobi reset: unexpected argument %q\n", flags.Arg(1))
+		}
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, resetUsage)
+		return 2
+	}
+
+	pkg := flags.Arg(0)
+	device, report, err := ctrl.Reset(ctx, pkg)
+	for _, warning := range report.Warnings {
+		fmt.Fprintf(stderr, "mobi: warning: %v\n", warning)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "mobi: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Reset %s on %s (%s): %s\n", pkg, device.Name, device.ID, resetSummary(report))
+	return 0
+}
+
+func resetSummary(report mobile.ResetReport) string {
+	var parts []string
+	if report.DataCleared {
+		parts = append(parts, "data cleared")
+	}
+
+	switch {
+	case report.PermissionsReset < 0:
+		parts = append(parts, "permissions reset")
+	case report.PermissionsReset == 1:
+		parts = append(parts, "1 permission reset")
+	case report.PermissionsReset > 1:
+		parts = append(parts, fmt.Sprintf("%d permissions reset", report.PermissionsReset))
+	default:
+		parts = append(parts, "no permissions to reset")
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 func cmdSet(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {

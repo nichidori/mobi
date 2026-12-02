@@ -36,3 +36,35 @@ func TestParseDevicesEmpty(t *testing.T) {
 		t.Fatalf("len(devices) = %d, want 0", len(devices))
 	}
 }
+
+func TestParseRuntimePermissions(t *testing.T) {
+	output := `Packages:
+  Package [com.example] (abc):
+    requested permissions:
+      android.permission.CAMERA
+    install permissions:
+      android.permission.INTERNET: granted=true
+    runtime permissions:
+      android.permission.CAMERA: granted=true, flags=[ USER_SET ]
+      android.permission.POST_NOTIFICATIONS: granted=false, flags=[]
+    user 0:
+      android.permission.CAMERA: granted=true
+`
+
+	got := parseRuntimePermissions([]byte(output))
+	want := []string{"android.permission.CAMERA"}
+	if len(got) != len(want) {
+		t.Fatalf("permissions = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("permissions = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestParseRuntimePermissionsMissingSection(t *testing.T) {
+	if got := parseRuntimePermissions([]byte("Packages:\n  Package [com.example] ():\n")); len(got) != 0 {
+		t.Fatalf("permissions = %v, want none", got)
+	}
+}

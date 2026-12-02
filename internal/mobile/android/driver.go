@@ -119,6 +119,108 @@ func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, pkg string
 	return fmt.Errorf("pm uninstall %s: %s", pkg, output)
 }
 
+// Reset clears pkg data and revokes its granted runtime permissions on device.
+func (d *Driver) Reset(ctx context.Context, device mobile.Device, pkg string) (mobile.ResetReport, error) {
+	var report mobile.ResetReport
+	if device.State != "device" {
+		return report, fmt.Errorf("device %s is %q; wait for it to become ready", device.Name, device.State)
+	}
+	if _, err := d.runner.LookPath("adb"); err != nil {
+		return report, fmt.Errorf("adb not found in PATH: install Android platform-tools")
+	}
+
+	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", device.Serial, "shell", "pm", "clear", pkg)
+	if err != nil {
+		return report, commandError("pm clear", stdout, stderr, err)
+	}
+	output := strings.TrimSpace(commandOutput(stdout, stderr))
+	if !strings.HasPrefix(output, "Success") {
+		if output == "" {
+			output = "no output"
+		}
+		return report, fmt.Errorf("pm clear %s: %s", pkg, output)
+	}
+	report.DataCleared = true
+
+	permissions, err := d.runtimePermissions(ctx, device.Serial, pkg)
+	if err != nil {
+		return report, err
+	}
+	for _, permission := range permissions {
+		stdout, stderr, revokeErr := d.runner.Run(ctx, "adb", "-s", device.Serial, "shell", "pm", "revoke", pkg, permission)
+		revokeOutput := strings.TrimSpace(commandOutput(stdout, stderr))
+		if revokeErr != nil {
+			report.Warnings = append(report.Warnings, fmt.Errorf("revoke %s: %s", permission, errorDetail(stdout, stderr, revokeErr)))
+			continue
+		}
+		lower := strings.ToLower(revokeOutput)
+		if strings.Contains(lower, "exception") || strings.Contains(lower, "error") || strings.Contains(lower, "failure") {
+			report.Warnings = append(report.Warnings, fmt.Errorf("revoke %s: %s", permission, revokeOutput))
+			continue
+		}
+		report.PermissionsReset++
+	}
+
+	if stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", device.Serial, "shell", "cmd", "appops", "reset", pkg); err != nil {
+		report.Warnings = append(report.Warnings, fmt.Errorf("reset app ops: %s", errorDetail(stdout, stderr, err)))
+	}
+
+	return report, nil
+}
+
+func (d *Driver) runtimePermissions(ctx context.Context, serial, pkg string) ([]string, error) {
+	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", serial, "shell", "dumpsys", "package", pkg)
+	if err != nil {
+		return nil, commandError("dumpsys package", stdout, stderr, err)
+	}
+	return parseRuntimePermissions(stdout), nil
+}
+
+func parseRuntimePermissions(output []byte) []string {
+	lines := strings.Split(string(output), "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != "runtime permissions:" {
+			continue
+		}
+
+		sectionIndent := indentation(line)
+		var permissions []string
+		for _, inner := range lines[i+1:] {
+			if strings.TrimSpace(inner) == "" {
+				continue
+			}
+			if indentation(inner) <= sectionIndent {
+				break
+			}
+
+			trimmed := strings.TrimSpace(inner)
+			if !strings.Contains(trimmed, "granted=true") {
+				continue
+			}
+			name, _, ok := strings.Cut(trimmed, ":")
+			if !ok {
+				continue
+			}
+			if name = strings.TrimSpace(name); name != "" {
+				permissions = append(permissions, name)
+			}
+		}
+		return permissions
+	}
+	return nil
+}
+
+func indentation(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " \t"))
+}
+
+func errorDetail(stdout, stderr []byte, err error) string {
+	if output := commandOutput(stdout, stderr); output != "" {
+		return output
+	}
+	return err.Error()
+}
+
 func (d *Driver) resolveActivity(ctx context.Context, serial, pkg string) (string, error) {
 	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", serial, "shell",
 		"cmd", "package", "resolve-activity", "--brief",

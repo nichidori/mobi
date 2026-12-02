@@ -254,6 +254,159 @@ func TestUninstallCommandErrorIncludesStderr(t *testing.T) {
 	}
 }
 
+const runtimePermissionsFixture = `Packages:
+  Package [com.example] (abc):
+    runtime permissions:
+      android.permission.CAMERA: granted=true, flags=[ USER_SET ]
+      android.permission.POST_NOTIFICATIONS: granted=true, flags=[]
+    user 0:
+      android.permission.CAMERA: granted=true
+`
+
+func TestResetSuccess(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "clear"):
+			return []byte("Success\n"), nil, nil
+		case hasArg(args, "dumpsys"):
+			return []byte(runtimePermissionsFixture), nil, nil
+		case hasArg(args, "revoke"):
+			return nil, nil, nil
+		case hasArg(args, "appops"):
+			return nil, nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	report, err := New(runner).Reset(context.Background(), testDevice(), "com.example")
+	if err != nil {
+		t.Fatalf("Reset() error = %v", err)
+	}
+	if !report.DataCleared {
+		t.Error("DataCleared = false, want true")
+	}
+	if report.PermissionsReset != 2 {
+		t.Errorf("PermissionsReset = %d, want 2", report.PermissionsReset)
+	}
+	if len(report.Warnings) != 0 {
+		t.Errorf("Warnings = %v, want none", report.Warnings)
+	}
+	if len(runner.gotCalls) != 5 {
+		t.Fatalf("commands = %v, want 5 calls", runner.gotCalls)
+	}
+	if !reflect.DeepEqual(runner.gotCalls[0], []string{"adb", "-s", "emulator-5554", "shell", "pm", "clear", "com.example"}) {
+		t.Errorf("clear command = %v", runner.gotCalls[0])
+	}
+	if !reflect.DeepEqual(runner.gotCalls[4], []string{"adb", "-s", "emulator-5554", "shell", "cmd", "appops", "reset", "com.example"}) {
+		t.Errorf("appops command = %v", runner.gotCalls[4])
+	}
+}
+
+func TestResetClearFailure(t *testing.T) {
+	runner := &fakeRunner{stdout: []byte("Failed\n")}
+
+	report, err := New(runner).Reset(context.Background(), testDevice(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "pm clear") {
+		t.Fatalf("Reset() error = %v, want clear error", err)
+	}
+	if report.DataCleared {
+		t.Error("DataCleared = true, want false")
+	}
+	if len(runner.gotCalls) != 1 {
+		t.Fatalf("commands = %v, want only clear", runner.gotCalls)
+	}
+}
+
+func TestResetPartialRevokeFailure(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "clear"):
+			return []byte("Success\n"), nil, nil
+		case hasArg(args, "dumpsys"):
+			return []byte(runtimePermissionsFixture), nil, nil
+		case hasArg(args, "revoke"):
+			if args[len(args)-1] == "android.permission.CAMERA" {
+				return nil, []byte("SecurityException: cannot revoke\n"), errors.New("exit status 1")
+			}
+			return nil, nil, nil
+		case hasArg(args, "appops"):
+			return nil, nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	report, err := New(runner).Reset(context.Background(), testDevice(), "com.example")
+	if err != nil {
+		t.Fatalf("Reset() error = %v", err)
+	}
+	if report.PermissionsReset != 1 {
+		t.Errorf("PermissionsReset = %d, want 1", report.PermissionsReset)
+	}
+	if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0].Error(), "cannot revoke") {
+		t.Errorf("Warnings = %v, want revoke warning", report.Warnings)
+	}
+}
+
+func TestResetDumpsysFailure(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "clear") {
+			return []byte("Success\n"), nil, nil
+		}
+		return nil, []byte("dumpsys failed\n"), errors.New("exit status 1")
+	}
+
+	report, err := New(runner).Reset(context.Background(), testDevice(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "dumpsys failed") {
+		t.Fatalf("Reset() error = %v, want dumpsys error", err)
+	}
+	if !report.DataCleared {
+		t.Error("DataCleared = false, want true")
+	}
+}
+
+func TestResetAppopsFailureIsWarning(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "clear"):
+			return []byte("Success\n"), nil, nil
+		case hasArg(args, "dumpsys"):
+			return []byte("Packages:\n"), nil, nil
+		case hasArg(args, "appops"):
+			return nil, []byte("appops unavailable\n"), errors.New("exit status 1")
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	report, err := New(runner).Reset(context.Background(), testDevice(), "com.example")
+	if err != nil {
+		t.Fatalf("Reset() error = %v", err)
+	}
+	if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0].Error(), "appops") {
+		t.Errorf("Warnings = %v, want appops warning", report.Warnings)
+	}
+}
+
+func TestResetRejectsNotReadyDevice(t *testing.T) {
+	device := testDevice()
+	device.State = "offline"
+	runner := &fakeRunner{}
+
+	_, err := New(runner).Reset(context.Background(), device, "com.example")
+	if err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("Reset() error = %v, want not-ready error", err)
+	}
+	if len(runner.gotCalls) != 0 {
+		t.Fatalf("commands = %v, want none", runner.gotCalls)
+	}
+}
+
 func hasArg(args []string, want string) bool {
 	for _, arg := range args {
 		if arg == want {

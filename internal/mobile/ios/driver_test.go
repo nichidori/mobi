@@ -3,6 +3,8 @@ package ios
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -67,9 +69,11 @@ type fakeRunner struct {
 	stdout      []byte
 	stderr      []byte
 	runErr      error
+	runFn       func(name string, args ...string) ([]byte, []byte, error)
 
-	gotName string
-	gotArgs []string
+	gotName  string
+	gotArgs  []string
+	gotCalls [][]string
 }
 
 func (f *fakeRunner) LookPath(name string) (string, error) {
@@ -82,6 +86,10 @@ func (f *fakeRunner) LookPath(name string) (string, error) {
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
 	f.gotName = name
 	f.gotArgs = append([]string(nil), args...)
+	f.gotCalls = append(f.gotCalls, append([]string{name}, args...))
+	if f.runFn != nil {
+		return f.runFn(name, args...)
+	}
 	return f.stdout, f.stderr, f.runErr
 }
 
@@ -226,4 +234,125 @@ func TestUninstallFailureIncludesStderr(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "No such file or directory") {
 		t.Fatalf("Uninstall() error = %v, want stderr message", err)
 	}
+}
+
+func testSimulator() mobile.Device {
+	return mobile.Device{
+		Name:     "iPhone 15",
+		Platform: mobile.PlatformIOS,
+		Serial:   "AAAA",
+		State:    "Booted",
+	}
+}
+
+func TestResetBootedSimulator(t *testing.T) {
+	udid := "AAAA"
+	container := filepath.Join(t.TempDir(), "CoreSimulator", "Devices", udid,
+		"data", "Containers", "Data", "Application", "APP")
+	if err := os.MkdirAll(container, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(container, "data.db"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "terminate"):
+			return nil, nil, nil
+		case hasArg(args, "privacy"):
+			return nil, nil, nil
+		case hasArg(args, "get_app_container"):
+			return []byte(container + "\n"), nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	report, err := New(runner).Reset(context.Background(), testSimulator(), "com.example")
+	if err != nil {
+		t.Fatalf("Reset() error = %v", err)
+	}
+	if !report.DataCleared {
+		t.Error("DataCleared = false, want true")
+	}
+	if report.PermissionsReset != -1 {
+		t.Errorf("PermissionsReset = %d, want -1", report.PermissionsReset)
+	}
+	if _, err := os.Stat(filepath.Join(container, "data.db")); !os.IsNotExist(err) {
+		t.Errorf("data.db still exists, stat error = %v", err)
+	}
+	if _, err := os.Stat(container); err != nil {
+		t.Errorf("container dir should remain: %v", err)
+	}
+	if len(runner.gotCalls) != 3 {
+		t.Fatalf("commands = %v, want 3 calls", runner.gotCalls)
+	}
+}
+
+func TestResetShutdownSimulator(t *testing.T) {
+	device := testSimulator()
+	device.State = "Shutdown"
+	runner := &fakeRunner{}
+
+	_, err := New(runner).Reset(context.Background(), device, "com.example")
+	if err == nil || !strings.Contains(err.Error(), "simctl boot") {
+		t.Fatalf("Reset() error = %v, want boot hint", err)
+	}
+	if len(runner.gotCalls) != 0 {
+		t.Fatalf("commands = %v, want none", runner.gotCalls)
+	}
+}
+
+func TestResetRejectsUnsafeContainer(t *testing.T) {
+	dir := t.TempDir()
+	keep := filepath.Join(dir, "keep")
+	if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "terminate"), hasArg(args, "privacy"):
+			return nil, nil, nil
+		case hasArg(args, "get_app_container"):
+			return []byte(dir + "\n"), nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	_, err := New(runner).Reset(context.Background(), testSimulator(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "unsafe container path") {
+		t.Fatalf("Reset() error = %v, want unsafe path error", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("keep file was removed: %v", err)
+	}
+}
+
+func TestResetPrivacyFailure(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "terminate") {
+			return nil, nil, nil
+		}
+		return nil, []byte("privacy reset failed\n"), errors.New("exit status 1")
+	}
+
+	_, err := New(runner).Reset(context.Background(), testSimulator(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "privacy reset failed") {
+		t.Fatalf("Reset() error = %v, want privacy error", err)
+	}
+}
+
+func hasArg(args []string, want string) bool {
+	for _, arg := range args {
+		if arg == want {
+			return true
+		}
+	}
+	return false
 }

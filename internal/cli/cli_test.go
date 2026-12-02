@@ -26,6 +26,11 @@ type fakeController struct {
 	uninstallDevice mobile.Device
 	uninstallErr    error
 	gotUninstallPkg string
+
+	resetDevice mobile.Device
+	resetReport mobile.ResetReport
+	resetErr    error
+	gotResetPkg string
 }
 
 func (f *fakeController) ListDevices(context.Context) mobile.ListResult {
@@ -49,6 +54,11 @@ func (f *fakeController) Launch(_ context.Context, pkg string) (mobile.Device, e
 func (f *fakeController) Uninstall(_ context.Context, pkg string) (mobile.Device, error) {
 	f.gotUninstallPkg = pkg
 	return f.uninstallDevice, f.uninstallErr
+}
+
+func (f *fakeController) Reset(_ context.Context, pkg string) (mobile.Device, mobile.ResetReport, error) {
+	f.gotResetPkg = pkg
+	return f.resetDevice, f.resetReport, f.resetErr
 }
 
 func runCLI(t *testing.T, ctrl controller, args ...string) (code int, stdout, stderr string) {
@@ -424,6 +434,117 @@ func TestUninstallHelp(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if !strings.Contains(stderr, "mobi uninstall") {
+		t.Errorf("stderr = %q, want usage", stderr)
+	}
+}
+
+func TestResetAndroid(t *testing.T) {
+	ctrl := &fakeController{
+		resetDevice: mobile.Device{
+			ID:       "a1b2c3d4",
+			Name:     "Pixel 7",
+			Platform: mobile.PlatformAndroid,
+			State:    "device",
+		},
+		resetReport: mobile.ResetReport{DataCleared: true, PermissionsReset: 3},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "reset", "com.example")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if ctrl.gotResetPkg != "com.example" {
+		t.Errorf("Reset() pkg = %q, want com.example", ctrl.gotResetPkg)
+	}
+	want := "Reset com.example on Pixel 7 (a1b2c3d4): data cleared, 3 permissions reset"
+	if !strings.Contains(stdout, want) {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestResetIOS(t *testing.T) {
+	ctrl := &fakeController{
+		resetDevice: mobile.Device{
+			ID:       "e5f6a7b8",
+			Name:     "iPhone 15",
+			Platform: mobile.PlatformIOS,
+			State:    "Booted",
+		},
+		resetReport: mobile.ResetReport{DataCleared: true, PermissionsReset: -1},
+	}
+
+	code, stdout, _ := runCLI(t, ctrl, "reset", "com.example")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	want := "Reset com.example on iPhone 15 (e5f6a7b8): data cleared, permissions reset"
+	if !strings.Contains(stdout, want) {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestResetWarnings(t *testing.T) {
+	ctrl := &fakeController{
+		resetDevice: mobile.Device{ID: "a1b2c3d4", Name: "Pixel 7"},
+		resetReport: mobile.ResetReport{
+			DataCleared:      true,
+			PermissionsReset: 1,
+			Warnings:         []error{errors.New("revoke CAMERA: denied")},
+		},
+	}
+
+	code, _, stderr := runCLI(t, ctrl, "reset", "com.example")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stderr, "revoke CAMERA: denied") {
+		t.Errorf("stderr = %q, want warning", stderr)
+	}
+}
+
+func TestResetError(t *testing.T) {
+	ctrl := &fakeController{
+		resetReport: mobile.ResetReport{DataCleared: true},
+		resetErr:    errors.New("permission reset failed"),
+	}
+
+	code, _, stderr := runCLI(t, ctrl, "reset", "com.example")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "permission reset failed") {
+		t.Errorf("stderr = %q, want reset error", stderr)
+	}
+}
+
+func TestResetUsageErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing package", args: []string{"reset"}},
+		{name: "extra args", args: []string{"reset", "com.example", "extra"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, stderr := runCLI(t, &fakeController{}, tt.args...)
+			if code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
+			}
+			if !strings.Contains(stderr, "mobi reset") {
+				t.Errorf("stderr = %q, want usage", stderr)
+			}
+		})
+	}
+}
+
+func TestResetHelp(t *testing.T) {
+	code, _, stderr := runCLI(t, &fakeController{}, "reset", "-h")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stderr, "mobi reset") {
 		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }
