@@ -18,6 +18,9 @@ type fakeDriver struct {
 
 	launchErr  error
 	launchFunc func(Device, string) error
+
+	uninstallErr  error
+	uninstallFunc func(Device, string) error
 }
 
 func (f fakeDriver) Platform() Platform {
@@ -33,6 +36,13 @@ func (f fakeDriver) Launch(_ context.Context, device Device, pkg string) error {
 		return f.launchFunc(device, pkg)
 	}
 	return f.launchErr
+}
+
+func (f fakeDriver) Uninstall(_ context.Context, device Device, pkg string) error {
+	if f.uninstallFunc != nil {
+		return f.uninstallFunc(device, pkg)
+	}
+	return f.uninstallErr
 }
 
 func TestListDevicesSortsAndCollectsWarnings(t *testing.T) {
@@ -298,5 +308,72 @@ func TestLaunchDriverError(t *testing.T) {
 	_, err := service.Launch(context.Background(), "com.example")
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("Launch() error = %v, want driver error", err)
+	}
+}
+
+func TestUninstallDispatchesToDriver(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotDevice Device
+	var gotPkg string
+	driver := fakeDriver{
+		platform: PlatformAndroid,
+		devices:  []Device{{ID: "and1", Name: "Pixel 7", Platform: PlatformAndroid, Serial: "emulator-5554", State: "device"}},
+		uninstallFunc: func(device Device, pkg string) error {
+			gotDevice = device
+			gotPkg = pkg
+			return nil
+		},
+	}
+	service := NewService(store, driver)
+
+	device, err := service.Uninstall(context.Background(), " com.example ")
+	if err != nil {
+		t.Fatalf("Uninstall() error = %v", err)
+	}
+	if gotPkg != "com.example" {
+		t.Errorf("driver pkg = %q, want trimmed com.example", gotPkg)
+	}
+	if gotDevice.ID != "and1" {
+		t.Errorf("driver device = %+v, want and1", gotDevice)
+	}
+	if device.ID != "and1" {
+		t.Errorf("Uninstall() device = %+v, want and1", device)
+	}
+}
+
+func TestUninstallDriverError(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(
+		store,
+		fakeDriver{
+			platform:     PlatformAndroid,
+			devices:      []Device{{ID: "and1", Name: "Pixel", Platform: PlatformAndroid, State: "device"}},
+			uninstallErr: errors.New("boom"),
+		},
+	)
+
+	_, err := service.Uninstall(context.Background(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Uninstall() error = %v, want driver error", err)
+	}
+}
+
+func TestUninstallEmptyPackage(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	_, err := NewService(config.NewStore(filepath.Join(t.TempDir(), "config.json"))).Uninstall(context.Background(), "  ")
+	if err == nil || !strings.Contains(err.Error(), "package name is empty") {
+		t.Fatalf("Uninstall() error = %v, want empty package error", err)
 	}
 }

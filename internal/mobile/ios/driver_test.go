@@ -171,3 +171,59 @@ func TestLaunchFailureIncludesStderr(t *testing.T) {
 		t.Fatalf("Launch() error = %v, want stderr message", err)
 	}
 }
+
+func TestUninstallBootedSimulator(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		Name:     "iPhone 15",
+		Platform: mobile.PlatformIOS,
+		Serial:   "AAAA",
+		State:    "Booted",
+	}
+
+	if err := New(runner).Uninstall(context.Background(), device, "com.example"); err != nil {
+		t.Fatalf("Uninstall() error = %v", err)
+	}
+	if runner.gotName != "xcrun" {
+		t.Errorf("command = %q, want xcrun", runner.gotName)
+	}
+	wantArgs := []string{"simctl", "uninstall", "AAAA", "com.example"}
+	if !reflect.DeepEqual(runner.gotArgs, wantArgs) {
+		t.Errorf("args = %v, want %v", runner.gotArgs, wantArgs)
+	}
+}
+
+func TestUninstallShutdownSimulator(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		Name:     "iPhone 15",
+		Platform: mobile.PlatformIOS,
+		Serial:   "AAAA",
+		State:    "Shutdown",
+	}
+
+	if err := New(runner).Uninstall(context.Background(), device, "com.example"); err != nil {
+		t.Fatalf("Uninstall() error = %v, want shutdown uninstall to work", err)
+	}
+	if runner.gotName != "xcrun" {
+		t.Errorf("command = %q, want xcrun", runner.gotName)
+	}
+}
+
+func TestUninstallFailureIncludesStderr(t *testing.T) {
+	runner := &fakeRunner{
+		runErr: errors.New("exit status 1"),
+		stderr: []byte("No such file or directory\n"),
+	}
+	device := mobile.Device{
+		Name:     "iPhone 15",
+		Platform: mobile.PlatformIOS,
+		Serial:   "AAAA",
+		State:    "Booted",
+	}
+
+	err := New(runner).Uninstall(context.Background(), device, "missing.app")
+	if err == nil || !strings.Contains(err.Error(), "No such file or directory") {
+		t.Fatalf("Uninstall() error = %v, want stderr message", err)
+	}
+}

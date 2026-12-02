@@ -93,6 +93,32 @@ func (d *Driver) Launch(ctx context.Context, device mobile.Device, pkg string) e
 	return nil
 }
 
+// Uninstall removes pkg from device.
+func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, pkg string) error {
+	if device.State != "device" {
+		return fmt.Errorf("device %s is %q; wait for it to become ready", device.Name, device.State)
+	}
+	if _, err := d.runner.LookPath("adb"); err != nil {
+		return fmt.Errorf("adb not found in PATH: install Android platform-tools")
+	}
+
+	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", device.Serial, "shell", "pm", "uninstall", pkg)
+	output := commandOutput(stdout, stderr)
+	if err != nil {
+		if output != "" {
+			return fmt.Errorf("pm uninstall: %s", output)
+		}
+		return fmt.Errorf("pm uninstall: %w", err)
+	}
+	if strings.HasPrefix(strings.TrimSpace(output), "Success") {
+		return nil
+	}
+	if output == "" {
+		output = "no output"
+	}
+	return fmt.Errorf("pm uninstall %s: %s", pkg, output)
+}
+
 func (d *Driver) resolveActivity(ctx context.Context, serial, pkg string) (string, error) {
 	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", serial, "shell",
 		"cmd", "package", "resolve-activity", "--brief",

@@ -22,6 +22,10 @@ type fakeController struct {
 	launchDevice mobile.Device
 	launchErr    error
 	gotLaunchPkg string
+
+	uninstallDevice mobile.Device
+	uninstallErr    error
+	gotUninstallPkg string
 }
 
 func (f *fakeController) ListDevices(context.Context) mobile.ListResult {
@@ -40,6 +44,11 @@ func (f *fakeController) SelectDevice(_ context.Context, id string) (mobile.Devi
 func (f *fakeController) Launch(_ context.Context, pkg string) (mobile.Device, error) {
 	f.gotLaunchPkg = pkg
 	return f.launchDevice, f.launchErr
+}
+
+func (f *fakeController) Uninstall(_ context.Context, pkg string) (mobile.Device, error) {
+	f.gotUninstallPkg = pkg
+	return f.uninstallDevice, f.uninstallErr
 }
 
 func runCLI(t *testing.T, ctrl controller, args ...string) (code int, stdout, stderr string) {
@@ -346,6 +355,75 @@ func TestLaunchHelp(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if !strings.Contains(stderr, "mobi launch") {
+		t.Errorf("stderr = %q, want usage", stderr)
+	}
+}
+
+func TestUninstall(t *testing.T) {
+	ctrl := &fakeController{
+		uninstallDevice: mobile.Device{
+			ID:       "a1b2c3d4",
+			Name:     "Pixel 7",
+			Platform: mobile.PlatformAndroid,
+			State:    "device",
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "uninstall", "com.example")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if ctrl.gotUninstallPkg != "com.example" {
+		t.Errorf("Uninstall() pkg = %q, want com.example", ctrl.gotUninstallPkg)
+	}
+	if !strings.Contains(stdout, "Uninstalled com.example from Pixel 7 (a1b2c3d4)") {
+		t.Errorf("stdout = %q, want uninstall confirmation", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestUninstallError(t *testing.T) {
+	ctrl := &fakeController{uninstallErr: errors.New("app is not installed")}
+
+	code, _, stderr := runCLI(t, ctrl, "uninstall", "com.example")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "app is not installed") {
+		t.Errorf("stderr = %q, want uninstall error", stderr)
+	}
+}
+
+func TestUninstallUsageErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing package", args: []string{"uninstall"}},
+		{name: "extra args", args: []string{"uninstall", "com.example", "extra"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, stderr := runCLI(t, &fakeController{}, tt.args...)
+			if code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
+			}
+			if !strings.Contains(stderr, "mobi uninstall") {
+				t.Errorf("stderr = %q, want usage", stderr)
+			}
+		})
+	}
+}
+
+func TestUninstallHelp(t *testing.T) {
+	code, _, stderr := runCLI(t, &fakeController{}, "uninstall", "-h")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stderr, "mobi uninstall") {
 		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }

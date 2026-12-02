@@ -198,6 +198,62 @@ func TestLaunchRejectsNotReadyDevice(t *testing.T) {
 	}
 }
 
+func TestUninstallSuccess(t *testing.T) {
+	runner := &fakeRunner{stdout: []byte("Success\n")}
+
+	if err := New(runner).Uninstall(context.Background(), testDevice(), "com.example"); err != nil {
+		t.Fatalf("Uninstall() error = %v", err)
+	}
+	wantArgs := []string{"-s", "emulator-5554", "shell", "pm", "uninstall", "com.example"}
+	if !reflect.DeepEqual(runner.gotArgs, wantArgs) {
+		t.Errorf("args = %v, want %v", runner.gotArgs, wantArgs)
+	}
+}
+
+func TestUninstallFailureOutput(t *testing.T) {
+	runner := &fakeRunner{stdout: []byte("Failure [not installed for 0]\n")}
+
+	err := New(runner).Uninstall(context.Background(), testDevice(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "Failure [not installed for 0]") {
+		t.Fatalf("Uninstall() error = %v, want failure output", err)
+	}
+}
+
+func TestUninstallEmptyOutput(t *testing.T) {
+	runner := &fakeRunner{}
+
+	err := New(runner).Uninstall(context.Background(), testDevice(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "no output") {
+		t.Fatalf("Uninstall() error = %v, want empty output error", err)
+	}
+}
+
+func TestUninstallRejectsNotReadyDevice(t *testing.T) {
+	device := testDevice()
+	device.State = "offline"
+	runner := &fakeRunner{}
+
+	err := New(runner).Uninstall(context.Background(), device, "com.example")
+	if err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("Uninstall() error = %v, want not-ready error", err)
+	}
+	if len(runner.gotCalls) != 0 {
+		t.Fatalf("commands = %v, want none", runner.gotCalls)
+	}
+}
+
+func TestUninstallCommandErrorIncludesStderr(t *testing.T) {
+	runner := &fakeRunner{
+		runErr: errors.New("exit status 1"),
+		stderr: []byte("adb: device offline\n"),
+	}
+
+	err := New(runner).Uninstall(context.Background(), testDevice(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "adb: device offline") {
+		t.Fatalf("Uninstall() error = %v, want stderr", err)
+	}
+}
+
 func hasArg(args []string, want string) bool {
 	for _, arg := range args {
 		if arg == want {

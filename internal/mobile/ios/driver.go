@@ -101,3 +101,19 @@ func (d *Driver) Launch(ctx context.Context, device mobile.Device, bundleID stri
 	}
 	return nil
 }
+
+// Uninstall removes bundleID from a simulator, booted or not.
+func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, bundleID string) error {
+	if _, err := d.runner.LookPath("xcrun"); err != nil {
+		return fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
+	}
+
+	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "uninstall", device.Serial, bundleID)
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return fmt.Errorf("simctl uninstall: %s", msg)
+		}
+		return fmt.Errorf("simctl uninstall: %w", err)
+	}
+	return nil
+}

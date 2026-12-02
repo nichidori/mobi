@@ -68,6 +68,7 @@ type Driver interface {
 	Platform() Platform
 	List(ctx context.Context) ([]Device, error)
 	Launch(ctx context.Context, device Device, pkg string) error
+	Uninstall(ctx context.Context, device Device, pkg string) error
 }
 
 // ListResult contains the merged device list and per-platform failures.
@@ -200,22 +201,48 @@ func (s *Service) Launch(ctx context.Context, pkg string) (Device, error) {
 		return Device{}, fmt.Errorf("package name is empty")
 	}
 
-	device, err := s.SelectedDevice(ctx)
+	device, driver, err := s.selectedDriver(ctx)
 	if err != nil {
 		return Device{}, err
-	}
-	if !device.Usable() {
-		return Device{}, fmt.Errorf("device %s is %q; it will not accept commands until it is ready", device.Name, device.State)
-	}
-
-	driver := s.driverFor(device.Platform)
-	if driver == nil {
-		return Device{}, fmt.Errorf("no driver available for platform %q", device.Platform)
 	}
 	if err := driver.Launch(ctx, device, pkg); err != nil {
 		return Device{}, err
 	}
 	return device, nil
+}
+
+// Uninstall removes pkg from the selected device and returns the device it
+// used.
+func (s *Service) Uninstall(ctx context.Context, pkg string) (Device, error) {
+	pkg = strings.TrimSpace(pkg)
+	if pkg == "" {
+		return Device{}, fmt.Errorf("package name is empty")
+	}
+
+	device, driver, err := s.selectedDriver(ctx)
+	if err != nil {
+		return Device{}, err
+	}
+	if err := driver.Uninstall(ctx, device, pkg); err != nil {
+		return Device{}, err
+	}
+	return device, nil
+}
+
+func (s *Service) selectedDriver(ctx context.Context) (Device, Driver, error) {
+	device, err := s.SelectedDevice(ctx)
+	if err != nil {
+		return Device{}, nil, err
+	}
+	if !device.Usable() {
+		return Device{}, nil, fmt.Errorf("device %s is %q; it will not accept commands until it is ready", device.Name, device.State)
+	}
+
+	driver := s.driverFor(device.Platform)
+	if driver == nil {
+		return Device{}, nil, fmt.Errorf("no driver available for platform %q", device.Platform)
+	}
+	return device, driver, nil
 }
 
 func (s *Service) driverFor(platform Platform) Driver {
