@@ -14,6 +14,10 @@ type fakeController struct {
 	result      mobile.ListResult
 	selected    string
 	selectedErr error
+
+	selectDevice mobile.Device
+	selectErr    error
+	gotSelectID  string
 }
 
 func (f *fakeController) ListDevices(context.Context) mobile.ListResult {
@@ -22,6 +26,11 @@ func (f *fakeController) ListDevices(context.Context) mobile.ListResult {
 
 func (f *fakeController) SelectedID() (string, error) {
 	return f.selected, f.selectedErr
+}
+
+func (f *fakeController) SelectDevice(_ context.Context, id string) (mobile.Device, error) {
+	f.gotSelectID = id
+	return f.selectDevice, f.selectErr
 }
 
 func runCLI(t *testing.T, ctrl controller, args ...string) (code int, stdout, stderr string) {
@@ -156,5 +165,95 @@ func TestDevicesHelp(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "mobi devices") {
 		t.Errorf("stderr = %q, want usage", stderr)
+	}
+}
+
+func TestSetDevice(t *testing.T) {
+	ctrl := &fakeController{
+		selectDevice: mobile.Device{
+			ID:       "a1b2c3d4",
+			Name:     "Pixel 7",
+			Platform: mobile.PlatformAndroid,
+			State:    "device",
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "set", "device", "a1b2c3d4")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if ctrl.gotSelectID != "a1b2c3d4" {
+		t.Errorf("SelectDevice() id = %q, want a1b2c3d4", ctrl.gotSelectID)
+	}
+	if !strings.Contains(stdout, "Selected Pixel 7 (a1b2c3d4, android)") {
+		t.Errorf("stdout = %q, want selection confirmation", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestSetDeviceWarnsWhenNotReady(t *testing.T) {
+	ctrl := &fakeController{
+		selectDevice: mobile.Device{
+			ID:       "a1b2c3d4",
+			Name:     "Pixel 7",
+			Platform: mobile.PlatformAndroid,
+			State:    "unauthorized",
+		},
+	}
+
+	code, _, stderr := runCLI(t, ctrl, "set", "device", "a1b2c3d4")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stderr, `device is "unauthorized"`) {
+		t.Errorf("stderr = %q, want not-ready warning", stderr)
+	}
+}
+
+func TestSetDeviceUnknown(t *testing.T) {
+	ctrl := &fakeController{selectErr: errors.New("device not found")}
+
+	code, _, stderr := runCLI(t, ctrl, "set", "device", "nope")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "device not found") {
+		t.Errorf("stderr = %q, want error", stderr)
+	}
+}
+
+func TestSetDeviceUsageErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing subcommand", args: []string{"set"}},
+		{name: "unknown subcommand", args: []string{"set", "nope"}},
+		{name: "missing id", args: []string{"set", "device"}},
+		{name: "extra args", args: []string{"set", "device", "a", "b"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, stderr := runCLI(t, &fakeController{}, tt.args...)
+			if code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
+			}
+			if !strings.Contains(stderr, "mobi set") {
+				t.Errorf("stderr = %q, want usage", stderr)
+			}
+		})
+	}
+}
+
+func TestSetHelp(t *testing.T) {
+	code, stdout, _ := runCLI(t, &fakeController{}, "set", "help")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "mobi set device") {
+		t.Errorf("stdout = %q, want usage", stdout)
 	}
 }

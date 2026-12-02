@@ -6,12 +6,13 @@ wraps `adb` and `xcrun` behind one interface.
 ## Commands
 
 ```sh
-mobi devices    # list connected devices and simulators
-mobi version    # print version information
+mobi devices                  # list connected devices and simulators
+mobi set device <deviceId>    # select a device for subsequent commands
+mobi version                  # print version information
 ```
 
-`mobi devices` marks the selected device with `*`. Until `mobi set device`
-is implemented, set `MOBI_DEVICE=<device-id>` to mark a device.
+`mobi devices` marks the selected device with `*`. Set `MOBI_DEVICE=<device-id>`
+to override the saved selection.
 
 ## Build
 

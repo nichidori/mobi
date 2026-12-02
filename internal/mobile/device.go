@@ -50,6 +50,19 @@ func NewDevice(platform Platform, serial, name, state string) Device {
 	}
 }
 
+// Usable reports whether the device can run commands right now. Android
+// devices must be authorized and online; iOS simulators may be booted later.
+func (d Device) Usable() bool {
+	switch d.Platform {
+	case PlatformAndroid:
+		return d.State == "device"
+	case PlatformIOS:
+		return true
+	default:
+		return false
+	}
+}
+
 // Driver discovers devices for a platform.
 type Driver interface {
 	Platform() Platform
@@ -119,4 +132,41 @@ func (s *Service) SelectedID() (string, error) {
 		return "", err
 	}
 	return cfg.DeviceID, nil
+}
+
+// SelectDevice persists id as the device used by subsequent commands.
+func (s *Service) SelectDevice(ctx context.Context, id string) (Device, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return Device{}, fmt.Errorf("device ID is empty")
+	}
+
+	result := s.ListDevices(ctx)
+	for _, device := range result.Devices {
+		if device.ID != id {
+			continue
+		}
+		if s.config == nil {
+			return Device{}, fmt.Errorf("config store is not configured")
+		}
+		cfg := config.Config{
+			DeviceID: device.ID,
+			Name:     device.Name,
+			Platform: string(device.Platform),
+		}
+		if err := s.config.Save(cfg); err != nil {
+			return Device{}, fmt.Errorf("save selected device: %w", err)
+		}
+		return device, nil
+	}
+
+	message := fmt.Sprintf("device %q not found", id)
+	if len(result.Warnings) > 0 {
+		reasons := make([]string, 0, len(result.Warnings))
+		for _, warning := range result.Warnings {
+			reasons = append(reasons, warning.Error())
+		}
+		message += " (" + strings.Join(reasons, "; ") + ")"
+	}
+	return Device{}, fmt.Errorf("%s; run \"mobi devices\" to see available devices", message)
 }

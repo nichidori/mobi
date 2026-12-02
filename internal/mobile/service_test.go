@@ -3,7 +3,9 @@ package mobile
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nichidori/mobi/internal/config"
@@ -90,5 +92,93 @@ func TestSelectedIDEnvOverride(t *testing.T) {
 	}
 	if got != "env-id" {
 		t.Fatalf("SelectedID() = %q, want env-id", got)
+	}
+}
+
+func TestSelectDeviceSavesConfig(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	service := NewService(store, fakeDriver{
+		platform: PlatformAndroid,
+		devices: []Device{
+			{ID: "and1", Name: "Pixel 7", Platform: PlatformAndroid, Serial: "emulator-5554", State: "device"},
+		},
+	})
+
+	got, err := service.SelectDevice(context.Background(), "and1")
+	if err != nil {
+		t.Fatalf("SelectDevice() error = %v", err)
+	}
+	if got.ID != "and1" {
+		t.Fatalf("SelectDevice() = %+v, want and1", got)
+	}
+
+	cfg, err := store.Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := config.Config{DeviceID: "and1", Name: "Pixel 7", Platform: "android"}
+	if cfg != want {
+		t.Fatalf("config = %+v, want %+v", cfg, want)
+	}
+}
+
+func TestSelectDeviceUnknownIncludesPlatformWarnings(t *testing.T) {
+	service := NewService(
+		config.NewStore(filepath.Join(t.TempDir(), "config.json")),
+		fakeDriver{platform: PlatformAndroid, devices: []Device{{ID: "and1", Name: "Pixel"}}},
+		fakeDriver{platform: PlatformIOS, err: errors.New("xcrun not found")},
+	)
+
+	_, err := service.SelectDevice(context.Background(), "nope")
+	if err == nil {
+		t.Fatal("SelectDevice() error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "not found") {
+		t.Errorf("error = %q, want not found", err)
+	}
+	if !strings.Contains(err.Error(), "xcrun not found") {
+		t.Errorf("error = %q, want platform warning", err)
+	}
+}
+
+func TestSelectDeviceSaveError(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	service := NewService(
+		config.NewStore(filepath.Join(file, "config.json")),
+		fakeDriver{platform: PlatformAndroid, devices: []Device{{ID: "and1", Name: "Pixel"}}},
+	)
+
+	_, err := service.SelectDevice(context.Background(), "and1")
+	if err == nil || !strings.Contains(err.Error(), "save selected device") {
+		t.Fatalf("SelectDevice() error = %v, want save error", err)
+	}
+}
+
+func TestDeviceUsable(t *testing.T) {
+	tests := []struct {
+		name   string
+		device Device
+		want   bool
+	}{
+		{name: "android online", device: Device{Platform: PlatformAndroid, State: "device"}, want: true},
+		{name: "android unauthorized", device: Device{Platform: PlatformAndroid, State: "unauthorized"}, want: false},
+		{name: "ios booted", device: Device{Platform: PlatformIOS, State: "Booted"}, want: true},
+		{name: "ios shutdown", device: Device{Platform: PlatformIOS, State: "Shutdown"}, want: true},
+		{name: "unknown platform", device: Device{Platform: Platform("other"), State: "device"}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.device.Usable(); got != tt.want {
+				t.Fatalf("Usable() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

@@ -24,6 +24,7 @@ Usage:
 
 Commands:
   devices   List connected devices
+  set       Select a device for subsequent commands
   version   Print version information
   help      Print this help text
 
@@ -38,9 +39,16 @@ List connected Android devices and iOS simulators. The selected device is
 marked with *.
 `
 
+const setUsage = `Usage:
+  mobi set device <deviceId>
+
+Set the device used by subsequent commands.
+`
+
 type controller interface {
 	ListDevices(ctx context.Context) mobile.ListResult
 	SelectedID() (string, error)
+	SelectDevice(ctx context.Context, id string) (mobile.Device, error)
 }
 
 // Run executes the CLI with args (excluding the program name) and returns an
@@ -77,6 +85,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 		return 0
 	case "devices":
 		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
+	case "set":
+		return cmdSet(ctx, args[1:], stdout, stderr, ctrl)
 	default:
 		fmt.Fprintf(stderr, "mobi: unknown command %q\n\n", args[0])
 		fmt.Fprint(stderr, usage)
@@ -132,6 +142,63 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 	if err := tw.Flush(); err != nil {
 		fmt.Fprintf(stderr, "mobi: write output: %v\n", err)
 		return 1
+	}
+
+	return 0
+}
+
+func cmdSet(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "mobi set: missing subcommand")
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, setUsage)
+		return 2
+	}
+
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, setUsage)
+		return 0
+	case "device":
+		return cmdSetDevice(ctx, args[1:], stdout, stderr, ctrl)
+	default:
+		fmt.Fprintf(stderr, "mobi set: unknown subcommand %q\n\n", args[0])
+		fmt.Fprint(stderr, setUsage)
+		return 2
+	}
+}
+
+func cmdSetDevice(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	flags := flag.NewFlagSet("mobi set device", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, setUsage) }
+
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() != 1 {
+		if flags.NArg() == 0 {
+			fmt.Fprintln(stderr, "mobi set device: missing device ID")
+		} else {
+			fmt.Fprintf(stderr, "mobi set device: unexpected argument %q\n", flags.Arg(1))
+		}
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, setUsage)
+		return 2
+	}
+
+	device, err := ctrl.SelectDevice(ctx, flags.Arg(0))
+	if err != nil {
+		fmt.Fprintf(stderr, "mobi: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Selected %s (%s, %s)\n", device.Name, device.ID, device.Platform)
+	if !device.Usable() {
+		fmt.Fprintf(stderr, "mobi: warning: device is %q; it will not accept commands until it is ready\n", device.State)
 	}
 
 	return 0
