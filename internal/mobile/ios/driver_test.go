@@ -1,12 +1,16 @@
 package ios
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nichidori/mobi/internal/mobile"
@@ -65,15 +69,21 @@ func TestParseDevicesInvalidJSON(t *testing.T) {
 }
 
 type fakeRunner struct {
+	mu sync.Mutex
+
 	lookPathErr error
 	stdout      []byte
 	stderr      []byte
 	runErr      error
 	runFn       func(name string, args ...string) ([]byte, []byte, error)
 
-	gotName  string
-	gotArgs  []string
-	gotCalls [][]string
+	runStreamErr error
+	runStreamFn  func(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error
+
+	gotName        string
+	gotArgs        []string
+	gotCalls       [][]string
+	gotStreamCalls [][]string
 }
 
 func (f *fakeRunner) LookPath(name string) (string, error) {
@@ -84,13 +94,30 @@ func (f *fakeRunner) LookPath(name string) (string, error) {
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
+	f.mu.Lock()
 	f.gotName = name
 	f.gotArgs = append([]string(nil), args...)
 	f.gotCalls = append(f.gotCalls, append([]string{name}, args...))
-	if f.runFn != nil {
-		return f.runFn(name, args...)
+	fn := f.runFn
+	stdout, stderr, err := f.stdout, f.stderr, f.runErr
+	f.mu.Unlock()
+
+	if fn != nil {
+		return fn(name, args...)
 	}
-	return f.stdout, f.stderr, f.runErr
+	return stdout, stderr, err
+}
+
+func (f *fakeRunner) RunStream(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error {
+	f.mu.Lock()
+	f.gotStreamCalls = append(f.gotStreamCalls, append([]string{name}, args...))
+	fn := f.runStreamFn
+	f.mu.Unlock()
+
+	if fn != nil {
+		return fn(ctx, name, args, stdout, stderr)
+	}
+	return f.runStreamErr
 }
 
 func TestListMissingXcrun(t *testing.T) {
@@ -345,6 +372,110 @@ func TestResetPrivacyFailure(t *testing.T) {
 	_, err := New(runner).Reset(context.Background(), testSimulator(), "com.example")
 	if err == nil || !strings.Contains(err.Error(), "privacy reset failed") {
 		t.Fatalf("Reset() error = %v, want privacy error", err)
+	}
+}
+
+func TestLogBootedSimulator(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(name string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "get_app_container"):
+			return []byte("/tmp/MyApp.app\n"), nil, nil
+		case name == "plutil":
+			return []byte("MyApp\n"), nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	runner.runStreamFn = func(_ context.Context, _ string, _ []string, out io.Writer, _ io.Writer) error {
+		fmt.Fprintln(out, "log line")
+		return nil
+	}
+
+	if err := New(runner).Log(context.Background(), testSimulator(), "com.example", &stdout, &stderr); err != nil {
+		t.Fatalf("Log() error = %v", err)
+	}
+	if !strings.Contains(stdout.String(), "log line") {
+		t.Errorf("stdout = %q, want log line", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "Streaming logs for com.example") {
+		t.Errorf("stderr = %q, want streaming message", stderr.String())
+	}
+
+	runner.mu.Lock()
+	gotStreams := runner.gotStreamCalls
+	gotCalls := runner.gotCalls
+	runner.mu.Unlock()
+	wantStream := []string{
+		"xcrun", "simctl", "spawn", "AAAA", "log", "stream",
+		"--style", "compact", "--level", "debug",
+		"--predicate", `process == "MyApp" OR subsystem == "com.example"`,
+	}
+	if len(gotStreams) != 1 || !reflect.DeepEqual(gotStreams[0], wantStream) {
+		t.Errorf("stream command = %v, want %v", gotStreams, wantStream)
+	}
+	wantPlist := []string{"plutil", "-extract", "CFBundleExecutable", "raw", "-o", "-", "/tmp/MyApp.app/Info.plist"}
+	if len(gotCalls) != 2 || !reflect.DeepEqual(gotCalls[1], wantPlist) {
+		t.Errorf("plutil command = %v, want %v", gotCalls, wantPlist)
+	}
+}
+
+func TestLogShutdownSimulator(t *testing.T) {
+	device := testSimulator()
+	device.State = "Shutdown"
+	runner := &fakeRunner{}
+
+	err := New(runner).Log(context.Background(), device, "com.example", io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "simctl boot") {
+		t.Fatalf("Log() error = %v, want boot hint", err)
+	}
+	if len(runner.gotCalls) != 0 || len(runner.gotStreamCalls) != 0 {
+		t.Fatalf("commands = %v, want none", runner.gotCalls)
+	}
+}
+
+func TestLogContainerFailure(t *testing.T) {
+	runner := &fakeRunner{
+		runErr: errors.New("exit status 1"),
+		stderr: []byte("Invalid bundle identifier\n"),
+	}
+
+	err := New(runner).Log(context.Background(), testSimulator(), "missing.app", io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "Invalid bundle identifier") {
+		t.Fatalf("Log() error = %v, want container error", err)
+	}
+}
+
+func TestLogMissingExecutable(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(name string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "get_app_container") {
+			return []byte("/tmp/MyApp.app\n"), nil, nil
+		}
+		return nil, []byte("CFBundleExecutable does not exist\n"), errors.New("exit status 1")
+	}
+
+	err := New(runner).Log(context.Background(), testSimulator(), "com.example", io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "CFBundleExecutable does not exist") {
+		t.Fatalf("Log() error = %v, want executable error", err)
+	}
+}
+
+func TestLogStreamFailure(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(name string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "get_app_container") {
+			return []byte("/tmp/MyApp.app\n"), nil, nil
+		}
+		return []byte("MyApp\n"), nil, nil
+	}
+	runner.runStreamErr = errors.New("stream failed")
+
+	err := New(runner).Log(context.Background(), testSimulator(), "com.example", io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "simctl log stream: stream failed") {
+		t.Fatalf("Log() error = %v, want stream error", err)
 	}
 }
 

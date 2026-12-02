@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -70,6 +71,7 @@ type Driver interface {
 	Launch(ctx context.Context, device Device, pkg string) error
 	Uninstall(ctx context.Context, device Device, pkg string) error
 	Reset(ctx context.Context, device Device, pkg string) (ResetReport, error)
+	Log(ctx context.Context, device Device, pkg string, stdout, stderr io.Writer) error
 }
 
 // ResetReport describes what a reset operation changed.
@@ -250,6 +252,23 @@ func (s *Service) Reset(ctx context.Context, pkg string) (Device, ResetReport, e
 	}
 	report, err := driver.Reset(ctx, device, pkg)
 	return device, report, err
+}
+
+// Log streams pkg logs from the selected device until ctx is canceled.
+func (s *Service) Log(ctx context.Context, pkg string, stdout, stderr io.Writer) (Device, error) {
+	pkg = strings.TrimSpace(pkg)
+	if pkg == "" {
+		return Device{}, fmt.Errorf("package name is empty")
+	}
+
+	device, driver, err := s.selectedDriver(ctx)
+	if err != nil {
+		return Device{}, err
+	}
+	if err := driver.Log(ctx, device, pkg, stdout, stderr); err != nil {
+		return device, err
+	}
+	return device, nil
 }
 
 func (s *Service) selectedDriver(ctx context.Context) (Device, Driver, error) {

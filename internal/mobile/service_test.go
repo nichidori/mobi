@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,9 @@ type fakeDriver struct {
 	resetReport ResetReport
 	resetErr    error
 	resetFunc   func(Device, string) (ResetReport, error)
+
+	logErr  error
+	logFunc func(Device, string, io.Writer, io.Writer) error
 }
 
 func (f fakeDriver) Platform() Platform {
@@ -54,6 +58,13 @@ func (f fakeDriver) Reset(_ context.Context, device Device, pkg string) (ResetRe
 		return f.resetFunc(device, pkg)
 	}
 	return f.resetReport, f.resetErr
+}
+
+func (f fakeDriver) Log(_ context.Context, device Device, pkg string, stdout, stderr io.Writer) error {
+	if f.logFunc != nil {
+		return f.logFunc(device, pkg, stdout, stderr)
+	}
+	return f.logErr
 }
 
 func TestListDevicesSortsAndCollectsWarnings(t *testing.T) {
@@ -456,5 +467,77 @@ func TestResetEmptyPackage(t *testing.T) {
 	_, _, err := NewService(config.NewStore(filepath.Join(t.TempDir(), "config.json"))).Reset(context.Background(), "  ")
 	if err == nil || !strings.Contains(err.Error(), "package name is empty") {
 		t.Fatalf("Reset() error = %v, want empty package error", err)
+	}
+}
+
+func TestLogDispatchesToDriver(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotDevice Device
+	var gotPkg string
+	driver := fakeDriver{
+		platform: PlatformAndroid,
+		devices:  []Device{{ID: "and1", Name: "Pixel 7", Platform: PlatformAndroid, Serial: "emulator-5554", State: "device"}},
+		logFunc: func(device Device, pkg string, stdout, stderr io.Writer) error {
+			gotDevice = device
+			gotPkg = pkg
+			io.WriteString(stdout, "log line")
+			return nil
+		},
+	}
+	service := NewService(store, driver)
+
+	var stdout, stderr strings.Builder
+	device, err := service.Log(context.Background(), " com.example ", &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("Log() error = %v", err)
+	}
+	if gotPkg != "com.example" {
+		t.Errorf("driver pkg = %q, want trimmed com.example", gotPkg)
+	}
+	if gotDevice.ID != "and1" {
+		t.Errorf("driver device = %+v, want and1", gotDevice)
+	}
+	if device.ID != "and1" {
+		t.Errorf("Log() device = %+v, want and1", device)
+	}
+	if stdout.String() != "log line" {
+		t.Errorf("stdout = %q, want log line", stdout.String())
+	}
+}
+
+func TestLogDriverError(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(
+		store,
+		fakeDriver{
+			platform: PlatformAndroid,
+			devices:  []Device{{ID: "and1", Name: "Pixel", Platform: PlatformAndroid, State: "device"}},
+			logErr:   errors.New("boom"),
+		},
+	)
+
+	_, err := service.Log(context.Background(), "com.example", io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Log() error = %v, want driver error", err)
+	}
+}
+
+func TestLogEmptyPackage(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	_, err := NewService(config.NewStore(filepath.Join(t.TempDir(), "config.json"))).Log(context.Background(), "  ", io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "package name is empty") {
+		t.Fatalf("Log() error = %v, want empty package error", err)
 	}
 }

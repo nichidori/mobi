@@ -4,12 +4,14 @@ package execx
 import (
 	"bytes"
 	"context"
+	"io"
 	"os/exec"
 )
 
 // Runner executes external commands and looks up executables.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
+	RunStream(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error
 	LookPath(name string) (string, error)
 }
 
@@ -26,6 +28,15 @@ func (OS) Run(ctx context.Context, name string, args ...string) ([]byte, []byte,
 
 	err := cmd.Run()
 	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// RunStream executes name with args, connecting its output to stdout and
+// stderr as it is produced.
+func (OS) RunStream(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	return cmd.Run()
 }
 
 // LookPath searches for an executable in PATH.

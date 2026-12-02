@@ -4,20 +4,25 @@ package android
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
+	"time"
 
 	"github.com/nichidori/mobi/internal/execx"
 	"github.com/nichidori/mobi/internal/mobile"
 )
 
+const defaultPollInterval = time.Second
+
 // Driver discovers Android devices with adb.
 type Driver struct {
-	runner execx.Runner
+	runner       execx.Runner
+	pollInterval time.Duration
 }
 
 // New returns an Android driver that runs commands through runner.
 func New(runner execx.Runner) *Driver {
-	return &Driver{runner: runner}
+	return &Driver{runner: runner, pollInterval: defaultPollInterval}
 }
 
 // Platform returns android.
@@ -166,6 +171,142 @@ func (d *Driver) Reset(ctx context.Context, device mobile.Device, pkg string) (m
 	}
 
 	return report, nil
+}
+
+// Log streams pkg logs from device, waiting for the process to start and
+// reattaching when it restarts.
+func (d *Driver) Log(ctx context.Context, device mobile.Device, pkg string, stdout, stderr io.Writer) error {
+	if device.State != "device" {
+		return fmt.Errorf("device %s is %q; wait for it to become ready", device.Name, device.State)
+	}
+	if _, err := d.runner.LookPath("adb"); err != nil {
+		return fmt.Errorf("adb not found in PATH: install Android platform-tools")
+	}
+
+	fmt.Fprintf(stderr, "Waiting for %s to start...\n", pkg)
+	for {
+		pid, err := d.waitForPID(ctx, device.Serial, pkg)
+		if err != nil {
+			if ctx.Err() != nil {
+				fmt.Fprintln(stderr, "Stopped.")
+				return nil
+			}
+			return err
+		}
+
+		fmt.Fprintf(stderr, "Attached to %s (PID: %s)\n", pkg, pid)
+
+		streamCtx, cancel := context.WithCancel(ctx)
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			d.watchPID(streamCtx, device.Serial, pkg, pid, cancel)
+		}()
+
+		streamErr := d.runner.RunStream(streamCtx, "adb", []string{
+			"-s", device.Serial, "logcat", "--pid=" + pid, "*:V",
+		}, stdout, stderr)
+		watcherCanceled := ctx.Err() == nil && streamCtx.Err() != nil
+		cancel()
+		<-watchDone
+
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, "Stopped.")
+			return nil
+		}
+
+		fmt.Fprintf(stderr, "Process %s ended. Waiting for %s to restart...\n", pid, pkg)
+		if streamErr != nil && !watcherCanceled {
+			fmt.Fprintf(stderr, "mobi: warning: logcat: %v\n", streamErr)
+			if err := waitForRetry(ctx, d.pollInterval); err != nil {
+				fmt.Fprintln(stderr, "Stopped.")
+				return nil
+			}
+		}
+	}
+}
+
+func (d *Driver) waitForPID(ctx context.Context, serial, pkg string) (string, error) {
+	for {
+		pid, err := d.lookupPID(ctx, serial, pkg)
+		if err != nil {
+			return "", err
+		}
+		if pid != "" {
+			return pid, nil
+		}
+		if err := waitForRetry(ctx, d.pollInterval); err != nil {
+			return "", err
+		}
+	}
+}
+
+func (d *Driver) lookupPID(ctx context.Context, serial, pkg string) (string, error) {
+	stdout, _, _ := d.runner.Run(ctx, "adb", "-s", serial, "shell", "pidof", "-s", pkg)
+	if pid := parsePidof(stdout); pid != "" {
+		return pid, nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+
+	// pidof is unavailable on some older devices; ps is the fallback.
+	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", serial, "shell", "ps", "-A")
+	if err != nil {
+		return "", commandError("ps -A", stdout, stderr, err)
+	}
+	return parsePSPid(stdout, pkg), nil
+}
+
+func (d *Driver) watchPID(ctx context.Context, serial, pkg, pid string, cancel context.CancelFunc) {
+	ticker := time.NewTicker(d.pollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			current, err := d.lookupPID(ctx, serial, pkg)
+			if err != nil {
+				continue
+			}
+			if current != pid {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func parsePidof(output []byte) string {
+	fields := strings.Fields(string(output))
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
+func parsePSPid(output []byte, pkg string) string {
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[len(fields)-1] == pkg {
+			return fields[1]
+		}
+	}
+	return ""
+}
+
+func waitForRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (d *Driver) runtimePermissions(ctx context.Context, serial, pkg string) ([]string, error) {

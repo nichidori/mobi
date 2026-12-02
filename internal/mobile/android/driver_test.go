@@ -1,25 +1,37 @@
 package android
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nichidori/mobi/internal/mobile"
 )
 
 type fakeRunner struct {
+	mu sync.Mutex
+
 	lookPathErr error
 	stdout      []byte
 	stderr      []byte
 	runErr      error
 	runFn       func(name string, args ...string) ([]byte, []byte, error)
 
-	gotName  string
-	gotArgs  []string
-	gotCalls [][]string
+	runStreamErr error
+	runStreamFn  func(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error
+
+	gotName        string
+	gotArgs        []string
+	gotCalls       [][]string
+	gotStreamCalls [][]string
 }
 
 func (f *fakeRunner) LookPath(name string) (string, error) {
@@ -30,13 +42,30 @@ func (f *fakeRunner) LookPath(name string) (string, error) {
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
+	f.mu.Lock()
 	f.gotName = name
 	f.gotArgs = append([]string(nil), args...)
 	f.gotCalls = append(f.gotCalls, append([]string{name}, args...))
-	if f.runFn != nil {
-		return f.runFn(name, args...)
+	fn := f.runFn
+	stdout, stderr, err := f.stdout, f.stderr, f.runErr
+	f.mu.Unlock()
+
+	if fn != nil {
+		return fn(name, args...)
 	}
-	return f.stdout, f.stderr, f.runErr
+	return stdout, stderr, err
+}
+
+func (f *fakeRunner) RunStream(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error {
+	f.mu.Lock()
+	f.gotStreamCalls = append(f.gotStreamCalls, append([]string{name}, args...))
+	fn := f.runStreamFn
+	f.mu.Unlock()
+
+	if fn != nil {
+		return fn(ctx, name, args, stdout, stderr)
+	}
+	return f.runStreamErr
 }
 
 func TestListMissingADB(t *testing.T) {
@@ -404,6 +433,235 @@ func TestResetRejectsNotReadyDevice(t *testing.T) {
 	}
 	if len(runner.gotCalls) != 0 {
 		t.Fatalf("commands = %v, want none", runner.gotCalls)
+	}
+}
+
+func TestParsePidof(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{name: "single", output: "1234\n", want: "1234"},
+		{name: "carriage return", output: "1234\r\n", want: "1234"},
+		{name: "first of several", output: "1234 5678\n", want: "1234"},
+		{name: "empty", output: "", want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parsePidof([]byte(tt.output)); got != tt.want {
+				t.Fatalf("parsePidof(%q) = %q, want %q", tt.output, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParsePSPid(t *testing.T) {
+	output := `USER           PID  PPID     VSZ    RSS WCHAN            ADDR S NAME
+root             1     0 1234567   5678 0                    0 S init
+u0_a123       4321  1234 2345678   9012 0                    0 S com.example
+u0_a123       8765  1234 2345678   9012 0                    0 S com.example:remote
+`
+
+	if got := parsePSPid([]byte(output), "com.example"); got != "4321" {
+		t.Fatalf("parsePSPid() = %q, want 4321", got)
+	}
+	if got := parsePSPid([]byte(output), "missing"); got != "" {
+		t.Fatalf("parsePSPid(missing) = %q, want empty", got)
+	}
+}
+
+func TestLogRejectsNotReadyDevice(t *testing.T) {
+	device := testDevice()
+	device.State = "offline"
+	runner := &fakeRunner{}
+
+	err := New(runner).Log(context.Background(), device, "com.example", io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("Log() error = %v, want not-ready error", err)
+	}
+	if len(runner.gotCalls) != 0 || len(runner.gotStreamCalls) != 0 {
+		t.Fatalf("commands = %v, want none", runner.gotCalls)
+	}
+}
+
+func TestLogStreamsUntilCanceled(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "pidof") {
+			return []byte("123\r\n"), nil, nil
+		}
+		return nil, nil, errors.New("unexpected command")
+	}
+
+	var stdout, stderr bytes.Buffer
+	started := make(chan struct{})
+	runner.runStreamFn = func(ctx context.Context, _ string, _ []string, out io.Writer, _ io.Writer) error {
+		fmt.Fprintln(out, "hello log")
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	driver := New(runner)
+	driver.pollInterval = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- driver.Log(ctx, testDevice(), "com.example", &stdout, &stderr)
+	}()
+
+	waitForSignal(t, started, "log stream")
+
+	runner.mu.Lock()
+	gotStream := append([]string(nil), runner.gotStreamCalls[0]...)
+	runner.mu.Unlock()
+	wantStream := []string{"adb", "-s", "emulator-5554", "logcat", "--pid=123", "*:V"}
+	if !reflect.DeepEqual(gotStream, wantStream) {
+		t.Errorf("stream command = %v, want %v", gotStream, wantStream)
+	}
+
+	stopLog(t, cancel, errCh)
+
+	if !strings.Contains(stdout.String(), "hello log") {
+		t.Errorf("stdout = %q, want log line", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "Attached to com.example (PID: 123)") {
+		t.Errorf("stderr = %q, want attach message", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "Stopped.") {
+		t.Errorf("stderr = %q, want stop message", stderr.String())
+	}
+}
+
+func TestLogReattachesAfterProcessRestart(t *testing.T) {
+	var pidCalls atomic.Int32
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if !hasArg(args, "pidof") {
+			return nil, nil, errors.New("unexpected command")
+		}
+		if pidCalls.Add(1) == 1 {
+			return []byte("111\n"), nil, nil
+		}
+		return []byte("222\n"), nil, nil
+	}
+
+	var streams atomic.Int32
+	secondStarted := make(chan struct{})
+	runner.runStreamFn = func(ctx context.Context, _ string, _ []string, out io.Writer, _ io.Writer) error {
+		if streams.Add(1) == 1 {
+			fmt.Fprintln(out, "first")
+		} else {
+			fmt.Fprintln(out, "second")
+			close(secondStarted)
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	driver := New(runner)
+	driver.pollInterval = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	var stdout, stderr bytes.Buffer
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- driver.Log(ctx, testDevice(), "com.example", &stdout, &stderr)
+	}()
+
+	waitForSignal(t, secondStarted, "second log stream")
+	stopLog(t, cancel, errCh)
+
+	if got := streams.Load(); got != 2 {
+		t.Fatalf("streams = %d, want 2", got)
+	}
+	runner.mu.Lock()
+	gotStreams := make([][]string, len(runner.gotStreamCalls))
+	for i, call := range runner.gotStreamCalls {
+		gotStreams[i] = append([]string(nil), call...)
+	}
+	runner.mu.Unlock()
+	wantFirst := []string{"adb", "-s", "emulator-5554", "logcat", "--pid=111", "*:V"}
+	wantSecond := []string{"adb", "-s", "emulator-5554", "logcat", "--pid=222", "*:V"}
+	if len(gotStreams) != 2 || !reflect.DeepEqual(gotStreams[0], wantFirst) || !reflect.DeepEqual(gotStreams[1], wantSecond) {
+		t.Errorf("stream commands = %v, want %v then %v", gotStreams, wantFirst, wantSecond)
+	}
+	if !strings.Contains(stdout.String(), "first") || !strings.Contains(stdout.String(), "second") {
+		t.Errorf("stdout = %q, want both streams", stdout.String())
+	}
+}
+
+func TestLogFallsBackToPS(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "pidof"):
+			return nil, []byte("pidof: not found\n"), errors.New("exit status 127")
+		case hasArg(args, "ps"):
+			return []byte("USER PID PPID VSZ RSS WCHAN ADDR S NAME\nu0_a1 4321 1 0 0 0 0 S com.example\n"), nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	started := make(chan struct{})
+	runner.runStreamFn = func(ctx context.Context, _ string, args []string, _ io.Writer, _ io.Writer) error {
+		if !hasArg(args, "--pid=4321") {
+			return fmt.Errorf("args = %v, want --pid=4321", args)
+		}
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	driver := New(runner)
+	driver.pollInterval = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- driver.Log(ctx, testDevice(), "com.example", &stdout, &stderr)
+	}()
+
+	waitForSignal(t, started, "fallback log stream")
+	stopLog(t, cancel, errCh)
+}
+
+func TestLogReturnsPSFailure(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "pidof") {
+			return nil, nil, errors.New("pidof unavailable")
+		}
+		return nil, []byte("adb: device offline\n"), errors.New("exit status 1")
+	}
+
+	err := New(runner).Log(context.Background(), testDevice(), "com.example", io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "adb: device offline") {
+		t.Fatalf("Log() error = %v, want ps error", err)
+	}
+}
+
+func waitForSignal(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+func stopLog(t *testing.T, cancel context.CancelFunc, errCh <-chan error) {
+	t.Helper()
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("Log() error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Log did not stop after cancel")
 	}
 }
 

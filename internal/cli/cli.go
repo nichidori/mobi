@@ -26,6 +26,7 @@ Usage:
 Commands:
   devices     List connected devices
   launch      Launch an app by package name
+  log         Stream app logs
   reset       Clear app data and permissions
   set         Select a device for subsequent commands
   uninstall   Uninstall an app by package name
@@ -63,6 +64,13 @@ Uninstall an app from the selected device. On Android this is a package name;
 on iOS Simulator it is a bundle identifier.
 `
 
+const logUsage = `Usage:
+  mobi log <packageName>
+
+Stream logs from an app on the selected device until interrupted. On Android
+this is a package name; on iOS Simulator it is a bundle identifier.
+`
+
 const resetUsage = `Usage:
   mobi reset <packageName>
 
@@ -77,6 +85,7 @@ type controller interface {
 	Launch(ctx context.Context, pkg string) (mobile.Device, error)
 	Uninstall(ctx context.Context, pkg string) (mobile.Device, error)
 	Reset(ctx context.Context, pkg string) (mobile.Device, mobile.ResetReport, error)
+	Log(ctx context.Context, pkg string, stdout, stderr io.Writer) (mobile.Device, error)
 }
 
 // Run executes the CLI with args (excluding the program name) and returns an
@@ -115,6 +124,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
 	case "launch":
 		return cmdLaunch(ctx, args[1:], stdout, stderr, ctrl)
+	case "log":
+		return cmdLog(ctx, args[1:], stdout, stderr, ctrl)
 	case "reset":
 		return cmdReset(ctx, args[1:], stdout, stderr, ctrl)
 	case "set":
@@ -244,6 +255,35 @@ func cmdUninstall(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	}
 
 	fmt.Fprintf(stdout, "Uninstalled %s from %s (%s)\n", pkg, device.Name, device.ID)
+	return 0
+}
+
+func cmdLog(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	flags := flag.NewFlagSet("mobi log", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, logUsage) }
+
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() != 1 {
+		if flags.NArg() == 0 {
+			fmt.Fprintln(stderr, "mobi log: missing package name")
+		} else {
+			fmt.Fprintf(stderr, "mobi log: unexpected argument %q\n", flags.Arg(1))
+		}
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, logUsage)
+		return 2
+	}
+
+	if _, err := ctrl.Log(ctx, flags.Arg(0), stdout, stderr); err != nil {
+		fmt.Fprintf(stderr, "mobi: %v\n", err)
+		return 1
+	}
 	return 0
 }
 

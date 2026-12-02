@@ -9,6 +9,7 @@ wraps `adb` and `xcrun` behind one interface.
 mobi devices                  # list connected devices and simulators
 mobi set device <deviceId>    # select a device for subsequent commands
 mobi launch <packageName>     # launch an app (Android package or iOS bundle ID)
+mobi log <packageName>        # stream app logs until interrupted
 mobi uninstall <packageName>  # uninstall an app
 mobi reset <packageName>      # clear app data and reset permissions
 mobi version                  # print version information
@@ -16,6 +17,10 @@ mobi version                  # print version information
 
 `mobi devices` marks the selected device with `*`. Set `MOBI_DEVICE=<device-id>`
 to override the saved selection.
+
+`mobi log` writes app logs to stdout and status messages to stderr. On Android
+it follows the app process across restarts. On iOS Simulator it streams unified
+logging (`os_log`/`Logger` and `NSLog`), but not Swift `print()`/stdout.
 
 ## Build
 

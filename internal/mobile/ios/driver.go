@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,75 @@ func (d *Driver) Launch(ctx context.Context, device mobile.Device, bundleID stri
 		return fmt.Errorf("simctl launch: %w", err)
 	}
 	return nil
+}
+
+// Log streams bundleID logs from a booted simulator using unified logging.
+func (d *Driver) Log(ctx context.Context, device mobile.Device, bundleID string, stdout, stderr io.Writer) error {
+	if device.State != "Booted" {
+		return fmt.Errorf("device %s is %q; run \"xcrun simctl boot %s\" first", device.Name, device.State, device.Serial)
+	}
+	if _, err := d.runner.LookPath("xcrun"); err != nil {
+		return fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
+	}
+	if _, err := d.runner.LookPath("plutil"); err != nil {
+		return fmt.Errorf("plutil not found in PATH: iOS support requires macOS with Xcode")
+	}
+
+	appPath, err := d.appContainer(ctx, device.Serial, bundleID)
+	if err != nil {
+		return err
+	}
+	executable, err := d.bundleExecutable(ctx, appPath)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(stderr, "Streaming logs for %s on %s (%s)...\n", bundleID, device.Name, device.ID)
+	predicate := fmt.Sprintf(`process == "%s" OR subsystem == "%s"`, executable, bundleID)
+	err = d.runner.RunStream(ctx, "xcrun", []string{
+		"simctl", "spawn", device.Serial, "log", "stream",
+		"--style", "compact", "--level", "debug",
+		"--predicate", predicate,
+	}, stdout, stderr)
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "Stopped.")
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("simctl log stream: %w", err)
+	}
+	return nil
+}
+
+func (d *Driver) appContainer(ctx context.Context, udid, bundleID string) (string, error) {
+	stdout, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "get_app_container", udid, bundleID, "app")
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return "", fmt.Errorf("simctl get_app_container: %s", msg)
+		}
+		return "", fmt.Errorf("simctl get_app_container: %w", err)
+	}
+	appPath := strings.TrimSpace(string(stdout))
+	if appPath == "" {
+		return "", fmt.Errorf("simctl get_app_container: empty app container path")
+	}
+	return appPath, nil
+}
+
+func (d *Driver) bundleExecutable(ctx context.Context, appPath string) (string, error) {
+	plist := filepath.Join(appPath, "Info.plist")
+	stdout, stderr, err := d.runner.Run(ctx, "plutil", "-extract", "CFBundleExecutable", "raw", "-o", "-", plist)
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return "", fmt.Errorf("read CFBundleExecutable: %s", msg)
+		}
+		return "", fmt.Errorf("read CFBundleExecutable: %w", err)
+	}
+	executable := strings.TrimSpace(string(stdout))
+	if executable == "" {
+		return "", fmt.Errorf("read CFBundleExecutable: empty value in %s", plist)
+	}
+	return executable, nil
 }
 
 // Uninstall removes bundleID from a simulator, booted or not.

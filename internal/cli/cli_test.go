@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -31,6 +32,11 @@ type fakeController struct {
 	resetReport mobile.ResetReport
 	resetErr    error
 	gotResetPkg string
+
+	logDevice mobile.Device
+	logErr    error
+	logFunc   func(stdout, stderr io.Writer) error
+	gotLogPkg string
 }
 
 func (f *fakeController) ListDevices(context.Context) mobile.ListResult {
@@ -59,6 +65,14 @@ func (f *fakeController) Uninstall(_ context.Context, pkg string) (mobile.Device
 func (f *fakeController) Reset(_ context.Context, pkg string) (mobile.Device, mobile.ResetReport, error) {
 	f.gotResetPkg = pkg
 	return f.resetDevice, f.resetReport, f.resetErr
+}
+
+func (f *fakeController) Log(_ context.Context, pkg string, stdout, stderr io.Writer) (mobile.Device, error) {
+	f.gotLogPkg = pkg
+	if f.logFunc != nil {
+		return f.logDevice, f.logFunc(stdout, stderr)
+	}
+	return f.logDevice, f.logErr
 }
 
 func runCLI(t *testing.T, ctrl controller, args ...string) (code int, stdout, stderr string) {
@@ -545,6 +559,75 @@ func TestResetHelp(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if !strings.Contains(stderr, "mobi reset") {
+		t.Errorf("stderr = %q, want usage", stderr)
+	}
+}
+
+func TestLogStreamsOutput(t *testing.T) {
+	ctrl := &fakeController{
+		logDevice: mobile.Device{ID: "a1b2c3d4", Name: "Pixel 7"},
+		logFunc: func(stdout, stderr io.Writer) error {
+			io.WriteString(stdout, "app log line\n")
+			io.WriteString(stderr, "Attached to com.example\n")
+			return nil
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "log", "com.example")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if ctrl.gotLogPkg != "com.example" {
+		t.Errorf("Log() pkg = %q, want com.example", ctrl.gotLogPkg)
+	}
+	if !strings.Contains(stdout, "app log line") {
+		t.Errorf("stdout = %q, want log line", stdout)
+	}
+	if !strings.Contains(stderr, "Attached to com.example") {
+		t.Errorf("stderr = %q, want status line", stderr)
+	}
+}
+
+func TestLogError(t *testing.T) {
+	ctrl := &fakeController{logErr: errors.New("log stream failed")}
+
+	code, _, stderr := runCLI(t, ctrl, "log", "com.example")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "log stream failed") {
+		t.Errorf("stderr = %q, want log error", stderr)
+	}
+}
+
+func TestLogUsageErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing package", args: []string{"log"}},
+		{name: "extra args", args: []string{"log", "com.example", "extra"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, stderr := runCLI(t, &fakeController{}, tt.args...)
+			if code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
+			}
+			if !strings.Contains(stderr, "mobi log") {
+				t.Errorf("stderr = %q, want usage", stderr)
+			}
+		})
+	}
+}
+
+func TestLogHelp(t *testing.T) {
+	code, _, stderr := runCLI(t, &fakeController{}, "log", "-h")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stderr, "mobi log") {
 		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }
