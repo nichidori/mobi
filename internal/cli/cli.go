@@ -109,7 +109,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 		fmt.Fprint(stdout, usage)
 		return 0
 	case "version":
-		fmt.Fprintf(stdout, "mobi %s (commit %s, built %s)\n", version.Version, version.Commit, version.Date)
+		fmt.Fprintf(stdout, "mobi %s\n", version.Version)
 		return 0
 	case "devices":
 		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
