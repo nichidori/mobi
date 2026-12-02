@@ -34,7 +34,8 @@ type Device struct {
 // NewID returns a stable, short ID for a platform device serial.
 func NewID(platform Platform, serial string) string {
 	sum := sha256.Sum256([]byte(string(platform) + "\x00" + serial))
-	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:5]))
+	encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:3])
+	return strings.ToLower(encoded[:4])
 }
 
 // NewDevice builds a Device and falls back to the serial when no name exists.

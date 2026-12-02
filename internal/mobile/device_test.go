@@ -1,11 +1,19 @@
 package mobile
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNewID(t *testing.T) {
 	id := NewID(PlatformAndroid, "emulator-5554")
-	if len(id) != 8 {
-		t.Fatalf("len(NewID()) = %d, want 8", len(id))
+	if len(id) != 4 {
+		t.Fatalf("len(NewID()) = %d, want 4", len(id))
+	}
+	for _, char := range id {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz234567", char) {
+			t.Fatalf("NewID() = %q, contains invalid character %q", id, char)
+		}
 	}
 	if got := NewID(PlatformAndroid, "emulator-5554"); got != id {
 		t.Fatalf("NewID() = %q on second call, want %q", got, id)
