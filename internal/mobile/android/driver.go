@@ -72,3 +72,97 @@ func parseDevices(output []byte) []mobile.Device {
 
 	return devices
 }
+
+// Launch starts the launcher activity for pkg on device.
+func (d *Driver) Launch(ctx context.Context, device mobile.Device, pkg string) error {
+	if device.State != "device" {
+		return fmt.Errorf("device %s is %q; wait for it to become ready", device.Name, device.State)
+	}
+	if _, err := d.runner.LookPath("adb"); err != nil {
+		return fmt.Errorf("adb not found in PATH: install Android platform-tools")
+	}
+
+	component, resolveErr := d.resolveActivity(ctx, device.Serial, pkg)
+	if resolveErr == nil {
+		return d.startActivity(ctx, device.Serial, component)
+	}
+
+	if err := d.launchWithMonkey(ctx, device.Serial, pkg); err != nil {
+		return fmt.Errorf("launch %s: %v; monkey fallback failed: %w", pkg, resolveErr, err)
+	}
+	return nil
+}
+
+func (d *Driver) resolveActivity(ctx context.Context, serial, pkg string) (string, error) {
+	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", serial, "shell",
+		"cmd", "package", "resolve-activity", "--brief",
+		"-a", "android.intent.action.MAIN",
+		"-c", "android.intent.category.LAUNCHER",
+		pkg,
+	)
+	if err != nil {
+		return "", commandError("resolve activity", stdout, stderr, err)
+	}
+
+	lines := strings.Split(string(stdout), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line != "" && strings.Contains(line, "/") && !strings.ContainsAny(line, " \t") {
+			return line, nil
+		}
+	}
+
+	return "", fmt.Errorf("resolve activity: no launcher activity found for %s", pkg)
+}
+
+func (d *Driver) startActivity(ctx context.Context, serial, component string) error {
+	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", serial, "shell", "am", "start", "-n", component)
+	if err != nil {
+		return commandError("am start", stdout, stderr, err)
+	}
+	if output := commandOutput(stdout, stderr); launchFailed(output) {
+		return fmt.Errorf("am start: %s", output)
+	}
+	return nil
+}
+
+func (d *Driver) launchWithMonkey(ctx context.Context, serial, pkg string) error {
+	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", serial, "shell",
+		"monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1",
+	)
+	if err != nil {
+		return commandError("monkey launch", stdout, stderr, err)
+	}
+
+	output := commandOutput(stdout, stderr)
+	lower := strings.ToLower(output)
+	if strings.Contains(lower, "aborted") || strings.Contains(lower, "no activities found") || strings.Contains(lower, "error") {
+		return fmt.Errorf("monkey launch: %s", output)
+	}
+	return nil
+}
+
+func commandError(action string, stdout, stderr []byte, err error) error {
+	if output := commandOutput(stdout, stderr); output != "" {
+		return fmt.Errorf("%s: %s", action, output)
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
+func commandOutput(stdout, stderr []byte) string {
+	var parts []string
+	if out := strings.TrimSpace(string(stdout)); out != "" {
+		parts = append(parts, out)
+	}
+	if out := strings.TrimSpace(string(stderr)); out != "" {
+		parts = append(parts, out)
+	}
+	return strings.Join(parts, "\n")
+}
+
+func launchFailed(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "error") ||
+		strings.Contains(lower, "does not exist") ||
+		strings.Contains(lower, "no activities")
+}

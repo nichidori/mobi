@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nichidori/mobi/internal/mobile"
 )
 
 type fakeRunner struct {
@@ -13,9 +15,11 @@ type fakeRunner struct {
 	stdout      []byte
 	stderr      []byte
 	runErr      error
+	runFn       func(name string, args ...string) ([]byte, []byte, error)
 
-	gotName string
-	gotArgs []string
+	gotName  string
+	gotArgs  []string
+	gotCalls [][]string
 }
 
 func (f *fakeRunner) LookPath(name string) (string, error) {
@@ -28,6 +32,10 @@ func (f *fakeRunner) LookPath(name string) (string, error) {
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
 	f.gotName = name
 	f.gotArgs = append([]string(nil), args...)
+	f.gotCalls = append(f.gotCalls, append([]string{name}, args...))
+	if f.runFn != nil {
+		return f.runFn(name, args...)
+	}
 	return f.stdout, f.stderr, f.runErr
 }
 
@@ -70,4 +78,131 @@ func TestListCommandErrorIncludesStderr(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "adb server is out of date") {
 		t.Fatalf("List() error = %v, want stderr message", err)
 	}
+}
+
+func testDevice() mobile.Device {
+	return mobile.Device{
+		Name:     "Pixel 7",
+		Platform: mobile.PlatformAndroid,
+		Serial:   "emulator-5554",
+		State:    "device",
+	}
+}
+
+func TestLaunchResolvesAndStartsActivity(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "resolve-activity"):
+			return []byte("priority=0 preferredOrder=0 match=0x108000\ncom.example/.MainActivity\n"), nil, nil
+		case hasArg(args, "am"):
+			return []byte("Starting: Intent { cmp=com.example/.MainActivity }\nStatus: ok\n"), nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	if err := New(runner).Launch(context.Background(), testDevice(), "com.example"); err != nil {
+		t.Fatalf("Launch() error = %v", err)
+	}
+	if len(runner.gotCalls) != 2 {
+		t.Fatalf("commands = %v, want 2 calls", runner.gotCalls)
+	}
+
+	wantResolve := []string{
+		"adb", "-s", "emulator-5554", "shell",
+		"cmd", "package", "resolve-activity", "--brief",
+		"-a", "android.intent.action.MAIN",
+		"-c", "android.intent.category.LAUNCHER",
+		"com.example",
+	}
+	if !reflect.DeepEqual(runner.gotCalls[0], wantResolve) {
+		t.Errorf("resolve command = %v, want %v", runner.gotCalls[0], wantResolve)
+	}
+
+	wantStart := []string{"adb", "-s", "emulator-5554", "shell", "am", "start", "-n", "com.example/.MainActivity"}
+	if !reflect.DeepEqual(runner.gotCalls[1], wantStart) {
+		t.Errorf("start command = %v, want %v", runner.gotCalls[1], wantStart)
+	}
+}
+
+func TestLaunchFallsBackToMonkey(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "resolve-activity") {
+			return nil, []byte("No activity found"), errors.New("exit status 1")
+		}
+		if hasArg(args, "monkey") {
+			return []byte("Events injected: 1\n"), nil, nil
+		}
+		return nil, nil, errors.New("unexpected command")
+	}
+
+	if err := New(runner).Launch(context.Background(), testDevice(), "com.example"); err != nil {
+		t.Fatalf("Launch() error = %v", err)
+	}
+	if len(runner.gotCalls) != 2 {
+		t.Fatalf("commands = %v, want resolve then monkey", runner.gotCalls)
+	}
+
+	wantMonkey := []string{
+		"adb", "-s", "emulator-5554", "shell",
+		"monkey", "-p", "com.example", "-c", "android.intent.category.LAUNCHER", "1",
+	}
+	if !reflect.DeepEqual(runner.gotCalls[1], wantMonkey) {
+		t.Errorf("monkey command = %v, want %v", runner.gotCalls[1], wantMonkey)
+	}
+}
+
+func TestLaunchReportsActivityError(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "resolve-activity") {
+			return []byte("com.example/.MainActivity\n"), nil, nil
+		}
+		return []byte("Error type 3\nError: Activity class {com.example/.MainActivity} does not exist.\n"), nil, nil
+	}
+
+	err := New(runner).Launch(context.Background(), testDevice(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "am start") {
+		t.Fatalf("Launch() error = %v, want am start error", err)
+	}
+}
+
+func TestLaunchMonkeyFailure(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "resolve-activity") {
+			return []byte("No activity found\n"), nil, nil
+		}
+		return []byte("No activities found to run, monkey aborted.\n"), nil, nil
+	}
+
+	err := New(runner).Launch(context.Background(), testDevice(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "monkey fallback failed") {
+		t.Fatalf("Launch() error = %v, want monkey fallback error", err)
+	}
+}
+
+func TestLaunchRejectsNotReadyDevice(t *testing.T) {
+	device := testDevice()
+	device.State = "unauthorized"
+	runner := &fakeRunner{}
+
+	err := New(runner).Launch(context.Background(), device, "com.example")
+	if err == nil || !strings.Contains(err.Error(), "unauthorized") {
+		t.Fatalf("Launch() error = %v, want not-ready error", err)
+	}
+	if len(runner.gotCalls) != 0 {
+		t.Fatalf("commands = %v, want none", runner.gotCalls)
+	}
+}
+
+func hasArg(args []string, want string) bool {
+	for _, arg := range args {
+		if arg == want {
+			return true
+		}
+	}
+	return false
 }

@@ -15,6 +15,9 @@ type fakeDriver struct {
 	platform Platform
 	devices  []Device
 	err      error
+
+	launchErr  error
+	launchFunc func(Device, string) error
 }
 
 func (f fakeDriver) Platform() Platform {
@@ -23,6 +26,13 @@ func (f fakeDriver) Platform() Platform {
 
 func (f fakeDriver) List(context.Context) ([]Device, error) {
 	return f.devices, f.err
+}
+
+func (f fakeDriver) Launch(_ context.Context, device Device, pkg string) error {
+	if f.launchFunc != nil {
+		return f.launchFunc(device, pkg)
+	}
+	return f.launchErr
 }
 
 func TestListDevicesSortsAndCollectsWarnings(t *testing.T) {
@@ -180,5 +190,113 @@ func TestDeviceUsable(t *testing.T) {
 				t.Fatalf("Usable() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLaunchNoSelection(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	service := NewService(
+		config.NewStore(filepath.Join(t.TempDir(), "config.json")),
+		fakeDriver{platform: PlatformAndroid, devices: []Device{{ID: "and1", Name: "Pixel", State: "device"}}},
+	)
+
+	_, err := service.Launch(context.Background(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "no device selected") {
+		t.Fatalf("Launch() error = %v, want no device selected", err)
+	}
+}
+
+func TestLaunchSelectedDeviceNotConnected(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "missing"}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(
+		store,
+		fakeDriver{platform: PlatformAndroid, devices: []Device{{ID: "and1", Name: "Pixel", State: "device"}}},
+	)
+
+	_, err := service.Launch(context.Background(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "not connected") {
+		t.Fatalf("Launch() error = %v, want not connected", err)
+	}
+}
+
+func TestLaunchRejectsUnusableDevice(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(
+		store,
+		fakeDriver{platform: PlatformAndroid, devices: []Device{{ID: "and1", Name: "Pixel", Platform: PlatformAndroid, State: "unauthorized"}}},
+	)
+
+	_, err := service.Launch(context.Background(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "will not accept commands") {
+		t.Fatalf("Launch() error = %v, want unusable device error", err)
+	}
+}
+
+func TestLaunchDispatchesToDriver(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotDevice Device
+	var gotPkg string
+	driver := fakeDriver{
+		platform: PlatformAndroid,
+		devices:  []Device{{ID: "and1", Name: "Pixel 7", Platform: PlatformAndroid, Serial: "emulator-5554", State: "device"}},
+		launchFunc: func(device Device, pkg string) error {
+			gotDevice = device
+			gotPkg = pkg
+			return nil
+		},
+	}
+	service := NewService(store, driver)
+
+	device, err := service.Launch(context.Background(), " com.example ")
+	if err != nil {
+		t.Fatalf("Launch() error = %v", err)
+	}
+	if gotPkg != "com.example" {
+		t.Errorf("driver pkg = %q, want trimmed com.example", gotPkg)
+	}
+	if gotDevice.ID != "and1" {
+		t.Errorf("driver device = %+v, want and1", gotDevice)
+	}
+	if device.ID != "and1" {
+		t.Errorf("Launch() device = %+v, want and1", device)
+	}
+}
+
+func TestLaunchDriverError(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	store := config.NewStore(filepath.Join(t.TempDir(), "config.json"))
+	if err := store.Save(config.Config{DeviceID: "and1"}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(
+		store,
+		fakeDriver{
+			platform:  PlatformAndroid,
+			devices:   []Device{{ID: "and1", Name: "Pixel", Platform: PlatformAndroid, State: "device"}},
+			launchErr: errors.New("boom"),
+		},
+	)
+
+	_, err := service.Launch(context.Background(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Launch() error = %v, want driver error", err)
 	}
 }

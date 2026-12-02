@@ -18,6 +18,10 @@ type fakeController struct {
 	selectDevice mobile.Device
 	selectErr    error
 	gotSelectID  string
+
+	launchDevice mobile.Device
+	launchErr    error
+	gotLaunchPkg string
 }
 
 func (f *fakeController) ListDevices(context.Context) mobile.ListResult {
@@ -31,6 +35,11 @@ func (f *fakeController) SelectedID() (string, error) {
 func (f *fakeController) SelectDevice(_ context.Context, id string) (mobile.Device, error) {
 	f.gotSelectID = id
 	return f.selectDevice, f.selectErr
+}
+
+func (f *fakeController) Launch(_ context.Context, pkg string) (mobile.Device, error) {
+	f.gotLaunchPkg = pkg
+	return f.launchDevice, f.launchErr
 }
 
 func runCLI(t *testing.T, ctrl controller, args ...string) (code int, stdout, stderr string) {
@@ -269,5 +278,74 @@ func TestSetHelp(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "mobi set device") {
 		t.Errorf("stdout = %q, want usage", stdout)
+	}
+}
+
+func TestLaunch(t *testing.T) {
+	ctrl := &fakeController{
+		launchDevice: mobile.Device{
+			ID:       "a1b2c3d4",
+			Name:     "Pixel 7",
+			Platform: mobile.PlatformAndroid,
+			State:    "device",
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "launch", "com.example")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if ctrl.gotLaunchPkg != "com.example" {
+		t.Errorf("Launch() pkg = %q, want com.example", ctrl.gotLaunchPkg)
+	}
+	if !strings.Contains(stdout, "Launched com.example on Pixel 7 (a1b2c3d4)") {
+		t.Errorf("stdout = %q, want launch confirmation", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+}
+
+func TestLaunchError(t *testing.T) {
+	ctrl := &fakeController{launchErr: errors.New("app is not installed")}
+
+	code, _, stderr := runCLI(t, ctrl, "launch", "com.example")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "app is not installed") {
+		t.Errorf("stderr = %q, want launch error", stderr)
+	}
+}
+
+func TestLaunchUsageErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing package", args: []string{"launch"}},
+		{name: "extra args", args: []string{"launch", "com.example", "extra"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, stderr := runCLI(t, &fakeController{}, tt.args...)
+			if code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
+			}
+			if !strings.Contains(stderr, "mobi launch") {
+				t.Errorf("stderr = %q, want usage", stderr)
+			}
+		})
+	}
+}
+
+func TestLaunchHelp(t *testing.T) {
+	code, _, stderr := runCLI(t, &fakeController{}, "launch", "-h")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(stderr, "mobi launch") {
+		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }

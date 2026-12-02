@@ -82,3 +82,22 @@ func parseDevices(output []byte) ([]mobile.Device, error) {
 func isIOSRuntime(runtime string) bool {
 	return strings.Contains(runtime, ".iOS-") || strings.HasSuffix(runtime, ".iOS")
 }
+
+// Launch starts bundleID on a booted simulator.
+func (d *Driver) Launch(ctx context.Context, device mobile.Device, bundleID string) error {
+	if device.State != "Booted" {
+		return fmt.Errorf("device %s is %q; run \"xcrun simctl boot %s\" first", device.Name, device.State, device.Serial)
+	}
+	if _, err := d.runner.LookPath("xcrun"); err != nil {
+		return fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
+	}
+
+	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "launch", device.Serial, bundleID)
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return fmt.Errorf("simctl launch: %s", msg)
+		}
+		return fmt.Errorf("simctl launch: %w", err)
+	}
+	return nil
+}

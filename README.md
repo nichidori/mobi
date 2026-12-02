@@ -8,6 +8,7 @@ wraps `adb` and `xcrun` behind one interface.
 ```sh
 mobi devices                  # list connected devices and simulators
 mobi set device <deviceId>    # select a device for subsequent commands
+mobi launch <packageName>     # launch an app (Android package or iOS bundle ID)
 mobi version                  # print version information
 ```
 

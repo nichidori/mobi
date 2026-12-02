@@ -24,6 +24,7 @@ Usage:
 
 Commands:
   devices   List connected devices
+  launch    Launch an app by package name
   set       Select a device for subsequent commands
   version   Print version information
   help      Print this help text
@@ -45,10 +46,18 @@ const setUsage = `Usage:
 Set the device used by subsequent commands.
 `
 
+const launchUsage = `Usage:
+  mobi launch <packageName>
+
+Launch an app on the selected device. On Android this is a package name; on
+iOS Simulator it is a bundle identifier.
+`
+
 type controller interface {
 	ListDevices(ctx context.Context) mobile.ListResult
 	SelectedID() (string, error)
 	SelectDevice(ctx context.Context, id string) (mobile.Device, error)
+	Launch(ctx context.Context, pkg string) (mobile.Device, error)
 }
 
 // Run executes the CLI with args (excluding the program name) and returns an
@@ -85,6 +94,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 		return 0
 	case "devices":
 		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
+	case "launch":
+		return cmdLaunch(ctx, args[1:], stdout, stderr, ctrl)
 	case "set":
 		return cmdSet(ctx, args[1:], stdout, stderr, ctrl)
 	default:
@@ -144,6 +155,39 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 		return 1
 	}
 
+	return 0
+}
+
+func cmdLaunch(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	flags := flag.NewFlagSet("mobi launch", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, launchUsage) }
+
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() != 1 {
+		if flags.NArg() == 0 {
+			fmt.Fprintln(stderr, "mobi launch: missing package name")
+		} else {
+			fmt.Fprintf(stderr, "mobi launch: unexpected argument %q\n", flags.Arg(1))
+		}
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, launchUsage)
+		return 2
+	}
+
+	pkg := flags.Arg(0)
+	device, err := ctrl.Launch(ctx, pkg)
+	if err != nil {
+		fmt.Fprintf(stderr, "mobi: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Launched %s on %s (%s)\n", pkg, device.Name, device.ID)
 	return 0
 }
 

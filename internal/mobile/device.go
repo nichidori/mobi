@@ -63,10 +63,11 @@ func (d Device) Usable() bool {
 	}
 }
 
-// Driver discovers devices for a platform.
+// Driver discovers and controls devices for a platform.
 type Driver interface {
 	Platform() Platform
 	List(ctx context.Context) ([]Device, error)
+	Launch(ctx context.Context, device Device, pkg string) error
 }
 
 // ListResult contains the merged device list and per-platform failures.
@@ -161,12 +162,78 @@ func (s *Service) SelectDevice(ctx context.Context, id string) (Device, error) {
 	}
 
 	message := fmt.Sprintf("device %q not found", id)
-	if len(result.Warnings) > 0 {
-		reasons := make([]string, 0, len(result.Warnings))
-		for _, warning := range result.Warnings {
-			reasons = append(reasons, warning.Error())
-		}
-		message += " (" + strings.Join(reasons, "; ") + ")"
+	if warnings := formatWarnings(result.Warnings); warnings != "" {
+		message += " (" + warnings + ")"
 	}
 	return Device{}, fmt.Errorf("%s; run \"mobi devices\" to see available devices", message)
+}
+
+// SelectedDevice resolves the selected device against currently connected
+// devices.
+func (s *Service) SelectedDevice(ctx context.Context) (Device, error) {
+	id, err := s.SelectedID()
+	if err != nil {
+		return Device{}, fmt.Errorf("read selected device: %w", err)
+	}
+	if id == "" {
+		return Device{}, fmt.Errorf("no device selected; run \"mobi devices\" and \"mobi set device <id>\"")
+	}
+
+	result := s.ListDevices(ctx)
+	for _, device := range result.Devices {
+		if device.ID == id {
+			return device, nil
+		}
+	}
+
+	message := fmt.Sprintf("selected device %q is not connected", id)
+	if warnings := formatWarnings(result.Warnings); warnings != "" {
+		message += " (" + warnings + ")"
+	}
+	return Device{}, fmt.Errorf("%s; run \"mobi devices\" to see available devices", message)
+}
+
+// Launch starts pkg on the selected device and returns the device it used.
+func (s *Service) Launch(ctx context.Context, pkg string) (Device, error) {
+	pkg = strings.TrimSpace(pkg)
+	if pkg == "" {
+		return Device{}, fmt.Errorf("package name is empty")
+	}
+
+	device, err := s.SelectedDevice(ctx)
+	if err != nil {
+		return Device{}, err
+	}
+	if !device.Usable() {
+		return Device{}, fmt.Errorf("device %s is %q; it will not accept commands until it is ready", device.Name, device.State)
+	}
+
+	driver := s.driverFor(device.Platform)
+	if driver == nil {
+		return Device{}, fmt.Errorf("no driver available for platform %q", device.Platform)
+	}
+	if err := driver.Launch(ctx, device, pkg); err != nil {
+		return Device{}, err
+	}
+	return device, nil
+}
+
+func (s *Service) driverFor(platform Platform) Driver {
+	for _, driver := range s.drivers {
+		if driver.Platform() == platform {
+			return driver
+		}
+	}
+	return nil
+}
+
+func formatWarnings(warnings []error) string {
+	if len(warnings) == 0 {
+		return ""
+	}
+	reasons := make([]string, 0, len(warnings))
+	for _, warning := range warnings {
+		reasons = append(reasons, warning.Error())
+	}
+	return strings.Join(reasons, "; ")
 }

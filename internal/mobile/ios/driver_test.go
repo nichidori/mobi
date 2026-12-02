@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nichidori/mobi/internal/mobile"
 )
 
 func TestParseDevicesFiltersRuntimesAndUnavailable(t *testing.T) {
@@ -110,5 +112,62 @@ func TestListRunsSimctl(t *testing.T) {
 	}
 	if len(devices) != 1 || devices[0].Name != "iPhone 15" {
 		t.Fatalf("devices = %+v, want one iPhone 15", devices)
+	}
+}
+
+func TestLaunchBootedSimulator(t *testing.T) {
+	runner := &fakeRunner{stdout: []byte("com.example: 1234\n")}
+	device := mobile.Device{
+		Name:     "iPhone 15",
+		Platform: mobile.PlatformIOS,
+		Serial:   "AAAA",
+		State:    "Booted",
+	}
+
+	if err := New(runner).Launch(context.Background(), device, "com.example"); err != nil {
+		t.Fatalf("Launch() error = %v", err)
+	}
+	if runner.gotName != "xcrun" {
+		t.Errorf("command = %q, want xcrun", runner.gotName)
+	}
+	wantArgs := []string{"simctl", "launch", "AAAA", "com.example"}
+	if !reflect.DeepEqual(runner.gotArgs, wantArgs) {
+		t.Errorf("args = %v, want %v", runner.gotArgs, wantArgs)
+	}
+}
+
+func TestLaunchShutdownSimulator(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		Name:     "iPhone 15",
+		Platform: mobile.PlatformIOS,
+		Serial:   "AAAA",
+		State:    "Shutdown",
+	}
+
+	err := New(runner).Launch(context.Background(), device, "com.example")
+	if err == nil || !strings.Contains(err.Error(), "simctl boot") {
+		t.Fatalf("Launch() error = %v, want boot hint", err)
+	}
+	if runner.gotName != "" {
+		t.Errorf("command = %q, want no command", runner.gotName)
+	}
+}
+
+func TestLaunchFailureIncludesStderr(t *testing.T) {
+	runner := &fakeRunner{
+		runErr: errors.New("exit status 1"),
+		stderr: []byte("An error was encountered processing the command: Invalid bundle identifier\n"),
+	}
+	device := mobile.Device{
+		Name:     "iPhone 15",
+		Platform: mobile.PlatformIOS,
+		Serial:   "AAAA",
+		State:    "Booted",
+	}
+
+	err := New(runner).Launch(context.Background(), device, "bad.bundle")
+	if err == nil || !strings.Contains(err.Error(), "Invalid bundle identifier") {
+		t.Fatalf("Launch() error = %v, want stderr message", err)
 	}
 }
