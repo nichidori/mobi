@@ -72,6 +72,14 @@ func NewDevice(platform Platform, serial, name, state string) Device {
 	}
 }
 
+// DisplayKind returns the TYPE label for devices output.
+func (d Device) DisplayKind() string {
+	if d.Kind == KindUnknown {
+		return string(KindDevice)
+	}
+	return string(d.Kind)
+}
+
 // DisplayState returns a platform-independent STATE label for devices output.
 // It does not change the raw State used for readiness checks.
 func (d Device) DisplayState() string {

@@ -45,7 +45,11 @@ func (d *Driver) List(ctx context.Context) ([]mobile.Device, error) {
 		return nil, fmt.Errorf("adb devices: %w", err)
 	}
 
-	return parseDevices(stdout), nil
+	devices := parseDevices(stdout)
+	for i := range devices {
+		devices[i] = d.enrichDevice(ctx, devices[i])
+	}
+	return devices, nil
 }
 
 func parseDevices(output []byte) []mobile.Device {
@@ -72,10 +76,96 @@ func parseDevices(output []byte) []mobile.Device {
 		}
 
 		name := strings.ReplaceAll(attrs["model"], "_", " ")
-		devices = append(devices, mobile.NewDevice(mobile.PlatformAndroid, serial, name, state))
+		device := mobile.NewDevice(mobile.PlatformAndroid, serial, name, state)
+		device.Kind = androidKind(serial)
+		device.StartTarget = serial
+		device.IDSerial = serial
+		devices = append(devices, device)
 	}
 
 	return devices
+}
+
+func androidKind(serial string) mobile.DeviceKind {
+	if isEmulatorSerial(serial) {
+		return mobile.KindEmulator
+	}
+	return mobile.KindDevice
+}
+
+func isEmulatorSerial(serial string) bool {
+	return strings.HasPrefix(serial, "emulator-")
+}
+
+func (d *Driver) enrichDevice(ctx context.Context, device mobile.Device) mobile.Device {
+	device.Kind = androidKind(device.Serial)
+	if device.Kind == mobile.KindDevice {
+		device.Kind = mobile.KindDevice
+	}
+	if device.State != "device" || device.Serial == "" {
+		return device
+	}
+
+	props := d.readProperties(ctx, device.Serial)
+	emulator := device.Kind == mobile.KindEmulator || isEmulatorProperty(props)
+	if emulator {
+		device.Kind = mobile.KindEmulator
+	} else {
+		device.Kind = mobile.KindDevice
+	}
+
+	avdName := firstNonEmpty(props["ro.boot.qemu.avd_name"], props["ro.kernel.qemu.avd_name"])
+	if avdName != "" {
+		if device.Name == "" || isEmulatorSerial(device.Name) {
+			device.Name = avdName
+		}
+		device.StartTarget = "avd:" + avdName
+		device.IDSerial = "avd:" + avdName
+		device.ID = mobile.NewID(mobile.PlatformAndroid, device.IDSerial)
+	} else {
+		device.StartTarget = device.Serial
+		device.IDSerial = device.Serial
+	}
+
+	return device
+}
+
+func (d *Driver) readProperties(ctx context.Context, serial string) map[string]string {
+	props := make(map[string]string)
+	for _, name := range []string{
+		"ro.kernel.qemu",
+		"ro.boot.qemu",
+		"ro.build.characteristics",
+		"ro.boot.qemu.avd_name",
+		"ro.kernel.qemu.avd_name",
+	} {
+		stdout, _, err := d.runner.Run(ctx, "adb", "-s", serial, "shell", "getprop", name)
+		if err != nil {
+			continue
+		}
+		props[name] = strings.TrimSpace(string(stdout))
+	}
+	return props
+}
+
+func isEmulatorProperty(props map[string]string) bool {
+	if props["ro.kernel.qemu"] == "1" || props["ro.boot.qemu"] == "1" {
+		return true
+	}
+	characteristics := strings.ToLower(props["ro.build.characteristics"])
+	if strings.Contains(characteristics, "emulator") {
+		return true
+	}
+	return props["ro.boot.qemu.avd_name"] != "" || props["ro.kernel.qemu.avd_name"] != ""
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 // Launch starts the launcher activity for pkg on device.

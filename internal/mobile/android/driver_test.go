@@ -89,11 +89,49 @@ func TestListRunsADBDevices(t *testing.T) {
 	if runner.gotName != "adb" {
 		t.Errorf("command = %q, want adb", runner.gotName)
 	}
-	if want := []string{"devices", "-l"}; !reflect.DeepEqual(runner.gotArgs, want) {
+	if want := []string{"devices", "-l"}; len(runner.gotCalls) == 0 || !reflect.DeepEqual(runner.gotCalls[0][1:], want) {
 		t.Errorf("args = %v, want %v", runner.gotArgs, want)
 	}
 	if len(devices) != 1 || devices[0].Name != "Pixel 7" {
 		t.Fatalf("devices = %+v, want one Pixel 7", devices)
+	}
+}
+
+func TestEnrichEmulatorUsesStableAVDTargetAndID(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(name string, args ...string) ([]byte, []byte, error) {
+		if len(args) == 5 && args[2] == "shell" && args[3] == "getprop" {
+			prop := args[4]
+			switch prop {
+			case "ro.kernel.qemu", "ro.boot.qemu":
+				return []byte("1\n"), nil, nil
+			case "ro.boot.qemu.avd_name":
+				return []byte("Pixel_8\n"), nil, nil
+			default:
+				return []byte("\n"), nil, nil
+			}
+		}
+		return nil, nil, nil
+	}
+
+	device := mobile.NewDevice(mobile.PlatformAndroid, "emulator-5554", "sdk gphone64 arm64", "device")
+	device.Kind = mobile.KindEmulator
+	got := New(runner).enrichDevice(context.Background(), device)
+
+	if got.Kind != mobile.KindEmulator {
+		t.Fatalf("Kind = %q, want emulator", got.Kind)
+	}
+	if got.StartTarget != "avd:Pixel_8" {
+		t.Fatalf("StartTarget = %q, want avd:Pixel_8", got.StartTarget)
+	}
+	if got.IDSerial != "avd:Pixel_8" {
+		t.Fatalf("IDSerial = %q, want avd:Pixel_8", got.IDSerial)
+	}
+	if got.ID != mobile.NewID(mobile.PlatformAndroid, "avd:Pixel_8") {
+		t.Fatalf("ID = %q, want stable AVD ID", got.ID)
+	}
+	if got.Serial != "emulator-5554" {
+		t.Fatalf("Serial = %q, want current adb serial", got.Serial)
 	}
 }
 

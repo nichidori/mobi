@@ -176,7 +176,7 @@ func TestDevicesUnifiedStateOutput(t *testing.T) {
 	if len(lines) != 5 {
 		t.Fatalf("stdout has %d lines, want header + 4 rows: %q", len(lines), stdout)
 	}
-	if !reflect.DeepEqual(strings.Fields(lines[0]), []string{"ID", "PLATFORM", "NAME", "STATE"}) {
+	if !reflect.DeepEqual(strings.Fields(lines[0]), []string{"ID", "PLATFORM", "NAME", "TYPE", "STATE"}) {
 		t.Errorf("header = %q, want unified STATE column", lines[0])
 	}
 

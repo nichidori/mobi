@@ -23,7 +23,8 @@ Only running devices are listed by default. Use `mobi devices -a` (or
 `mobi devices --all`) to include non-running devices. Devices are sorted by
 platform, name, state, then ID.
 
-`STATE` uses shared labels on Android and iOS:
+`TYPE` distinguishes real hardware (`device`), Android `emulator`, and iOS
+`simulator`. `STATE` uses shared labels on Android and iOS:
 
 - `running`: Android adb state `device` / iOS `Booted`; a running emulator or
   simulator is `running`

@@ -23,6 +23,27 @@ func TestNewID(t *testing.T) {
 	}
 }
 
+func TestDisplayKind(t *testing.T) {
+	tests := []struct {
+		name string
+		kind DeviceKind
+		want string
+	}{
+		{name: "real device", kind: KindDevice, want: "device"},
+		{name: "android emulator", kind: KindEmulator, want: "emulator"},
+		{name: "ios simulator", kind: KindSimulator, want: "simulator"},
+		{name: "unknown defaults to device", kind: KindUnknown, want: "device"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := (Device{Kind: tt.kind}).DisplayKind(); got != tt.want {
+				t.Fatalf("DisplayKind() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestDisplayStateUnifiedAcrossPlatforms(t *testing.T) {
 	tests := []struct {
 		name     string

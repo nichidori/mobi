@@ -40,11 +40,11 @@ Flags:
 const devicesUsage = `Usage:
   mobi devices [-a]
 
-List connected Android devices and iOS simulators. Only running devices are
+List connected Android devices, iOS simulators, and physical iOS devices. Only running devices are
 listed by default; use -a or --all to include non-running devices. The selected
-device is marked with *. STATE uses shared labels across platforms: running,
-stopped, offline, unauthorized, or unknown. Sort order is platform, name, state,
-then ID.
+device is marked with *. TYPE is device, emulator, or simulator. STATE uses
+shared labels across platforms: running, stopped, offline, unauthorized, or
+unknown. Sort order is platform, name, state, then ID.
 `
 
 const setUsage = `Usage:
@@ -196,9 +196,9 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 	}
 
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tPLATFORM\tNAME\tSTATE")
+	fmt.Fprintln(tw, "ID\tPLATFORM\tNAME\tTYPE\tSTATE")
 	for _, device := range devices {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s", device.ID, device.Platform, device.Name, device.DisplayState())
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s", device.ID, device.Platform, device.Name, device.DisplayKind(), device.DisplayState())
 		if device.ID == selected {
 			fmt.Fprint(tw, "\t*")
 		}

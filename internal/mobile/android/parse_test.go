@@ -1,6 +1,10 @@
 package android
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nichidori/mobi/internal/mobile"
+)
 
 func TestParseDevices(t *testing.T) {
 	output := `List of devices attached
@@ -28,6 +32,15 @@ R58M123ABC             unauthorized usb:1-1 transport_id:2
 	}
 	if got := devices[2].State; got != "offline" {
 		t.Errorf("devices[2].State = %q, want offline", got)
+	}
+}
+
+func TestAndroidKindDetection(t *testing.T) {
+	if got := androidKind("emulator-5554"); got != mobile.KindEmulator {
+		t.Fatalf("androidKind(emulator) = %q, want emulator", got)
+	}
+	if got := androidKind("R58M123ABC"); got != mobile.KindDevice {
+		t.Fatalf("androidKind(physical) = %q, want device", got)
 	}
 }
 
