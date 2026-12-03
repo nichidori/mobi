@@ -22,13 +22,31 @@ const (
 	PlatformIOS     Platform = "ios"
 )
 
+// DeviceKind identifies whether a device is real hardware, an emulator, or a
+// simulator. It is independent of Platform and State.
+type DeviceKind string
+
+const (
+	KindUnknown   DeviceKind = ""
+	KindDevice    DeviceKind = "device"
+	KindEmulator  DeviceKind = "emulator"
+	KindSimulator DeviceKind = "simulator"
+)
+
 // Device is a connected mobile device or simulator.
 type Device struct {
 	ID       string
 	Name     string
 	Platform Platform
+	Kind     DeviceKind
 	Serial   string
 	State    string
+
+	// StartTarget is the stable key used to start a stopped emulator or
+	// simulator. Serial is the current command target and may be empty while
+	// stopped. IDSerial is the stable serial passed to NewID.
+	StartTarget string
+	IDSerial    string
 }
 
 // NewID returns a stable, short ID for a platform device serial.
@@ -44,11 +62,13 @@ func NewDevice(platform Platform, serial, name, state string) Device {
 		name = serial
 	}
 	return Device{
-		ID:       NewID(platform, serial),
-		Name:     name,
-		Platform: platform,
-		Serial:   serial,
-		State:    state,
+		ID:          NewID(platform, serial),
+		Name:        name,
+		Platform:    platform,
+		Serial:      serial,
+		State:       state,
+		StartTarget: serial,
+		IDSerial:    serial,
 	}
 }
 
@@ -58,7 +78,7 @@ func (d Device) DisplayState() string {
 	state := strings.ToLower(strings.TrimSpace(d.State))
 
 	switch state {
-	case "device", "booted", "running":
+	case "device", "booted", "running", "available", "connected":
 		return "running"
 	case "shutdown", "stopped", "not running":
 		return "stopped"
@@ -72,12 +92,15 @@ func (d Device) DisplayState() string {
 }
 
 // Usable reports whether the device can run commands right now. Android
-// devices must be authorized and online; iOS simulators may be booted later.
+// devices must be authorized and online; iOS simulators may be booted later; physical iOS devices must be ready.
 func (d Device) Usable() bool {
 	switch d.Platform {
 	case PlatformAndroid:
 		return d.State == "device"
 	case PlatformIOS:
+		if d.Kind == KindDevice {
+			return d.DisplayState() == "running"
+		}
 		return true
 	default:
 		return false

@@ -1,7 +1,7 @@
 # mobi
 
-A command line tool for controlling Android devices and iOS simulators. It
-wraps `adb` and `xcrun` behind one interface.
+A command line tool for controlling Android devices, iOS simulators, and
+physical iOS devices. It wraps `adb` and `xcrun` behind one interface.
 
 ## Commands
 
@@ -37,6 +37,11 @@ The raw platform state is still preserved internally for readiness checks.
 `mobi log` writes app logs to stdout and status messages to stderr. On Android
 it follows the app process across restarts. On iOS Simulator it streams unified
 logging (`os_log`/`Logger` and `NSLog`), but not Swift `print()`/stdout.
+
+Physical iOS devices are supported on macOS with Xcode 15+ `xcrun devicectl`
+when paired, trusted, unlocked as required, and provisioned. `mobi launch` and
+`mobi uninstall` work on physical iOS devices. `mobi reset` and `mobi log`
+return an error on real iOS devices; no external reset/log service is used.
 
 ## Build
 

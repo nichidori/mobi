@@ -1,4 +1,4 @@
-// Package ios discovers iOS simulators through xcrun simctl.
+// Package ios discovers iOS simulators and physical devices through xcrun.
 package ios
 
 import (
@@ -29,7 +29,9 @@ func (d *Driver) Platform() mobile.Platform {
 	return mobile.PlatformIOS
 }
 
-// List returns available iOS simulators. Non-iOS runtimes are ignored.
+// List returns available iOS simulators and physical devices. Non-iOS runtimes
+// and non-iOS hardware are ignored. Physical-device discovery requires Xcode
+// 15+; simulator-only Xcode versions still return simulators.
 func (d *Driver) List(ctx context.Context) ([]mobile.Device, error) {
 	if _, err := d.runner.LookPath("xcrun"); err != nil {
 		return nil, fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
@@ -43,7 +45,28 @@ func (d *Driver) List(ctx context.Context) ([]mobile.Device, error) {
 		return nil, fmt.Errorf("xcrun simctl list devices: %w", err)
 	}
 
-	return parseDevices(stdout)
+	devices, err := parseDevices(stdout)
+	if err != nil {
+		return nil, err
+	}
+
+	physical, physicalErr := d.listPhysical(ctx)
+	if physicalErr == nil {
+		devices = append(devices, physical...)
+	}
+
+	return devices, nil
+}
+
+func (d *Driver) listPhysical(ctx context.Context) ([]mobile.Device, error) {
+	stdout, stderr, err := d.runner.Run(ctx, "xcrun", "devicectl", "list", "devices", "-q", "--json-output", "-")
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return nil, fmt.Errorf("xcrun devicectl list devices: %s", msg)
+		}
+		return nil, fmt.Errorf("xcrun devicectl list devices: %w", err)
+	}
+	return parseDevicectlDevices(stdout)
 }
 
 type simctlOutput struct {
@@ -75,26 +98,181 @@ func parseDevices(output []byte) ([]mobile.Device, error) {
 			if sim.IsAvailable != nil && !*sim.IsAvailable {
 				continue
 			}
-			devices = append(devices, mobile.NewDevice(mobile.PlatformIOS, sim.UDID, sim.Name, sim.State))
+			device := mobile.NewDevice(mobile.PlatformIOS, sim.UDID, sim.Name, sim.State)
+			device.Kind = mobile.KindSimulator
+			devices = append(devices, device)
 		}
 	}
 
 	return devices, nil
 }
 
+type devicectlOutput struct {
+	Result devicectlResult `json:"result"`
+}
+
+type devicectlResult struct {
+	Devices []devicectlDevice `json:"devices"`
+}
+
+type devicectlDevice struct {
+	Identifier           string                 `json:"identifier"`
+	HardwareProperties   devicectlHardware      `json:"hardwareProperties"`
+	DeviceProperties     devicectlDeviceProps   `json:"deviceProperties"`
+	ConnectionProperties devicectlConnProps     `json:"connectionProperties"`
+	Properties           *devicectlPropertiesV3 `json:"properties"`
+}
+
+type devicectlPropertiesV3 struct {
+	Hardware   devicectlHardware    `json:"hardware"`
+	Device     devicectlDeviceProps `json:"device"`
+	Connection devicectlConnProps   `json:"connection"`
+}
+
+type devicectlHardware struct {
+	UDID                 string `json:"udid"`
+	Name                 string `json:"name"`
+	Platform             string `json:"platform"`
+	Reality              string `json:"reality"`
+	DeviceType           string `json:"deviceType"`
+	MarketingName        string `json:"marketingName"`
+	DDIServicesAvailable bool   `json:"ddiServicesAvailable"`
+}
+
+type devicectlDeviceProps struct {
+	Name                 string `json:"name"`
+	BootState            string `json:"bootState"`
+	DeveloperModeStatus  string `json:"developerModeStatus"`
+	DDIServicesAvailable bool   `json:"ddiServicesAvailable"`
+}
+
+type devicectlConnProps struct {
+	PairingState   string `json:"pairingState"`
+	TunnelState    string `json:"tunnelState"`
+	IsConnected    bool   `json:"isConnected"`
+	Authentication string `json:"authenticationType"`
+}
+
+func parseDevicectlDevices(output []byte) ([]mobile.Device, error) {
+	var out devicectlOutput
+	if err := json.Unmarshal(output, &out); err != nil {
+		return nil, fmt.Errorf("parse devicectl output: %w", err)
+	}
+
+	var devices []mobile.Device
+	for _, dev := range out.Result.Devices {
+		hardware := dev.HardwareProperties
+		deviceProps := dev.DeviceProperties
+		conn := dev.ConnectionProperties
+		if dev.Properties != nil {
+			if !isZeroHardware(dev.Properties.Hardware) {
+				hardware = dev.Properties.Hardware
+			}
+			if !isZeroDeviceProps(dev.Properties.Device) {
+				deviceProps = dev.Properties.Device
+			}
+			if !isZeroConnProps(dev.Properties.Connection) {
+				conn = dev.Properties.Connection
+			}
+		}
+
+		if !strings.EqualFold(hardware.Platform, "iOS") {
+			continue
+		}
+		if !strings.EqualFold(hardware.Reality, "physical") {
+			continue
+		}
+
+		serial := firstNonEmpty(hardware.UDID, dev.Identifier)
+		if serial == "" {
+			continue
+		}
+		name := firstNonEmpty(deviceProps.Name, hardware.Name, hardware.MarketingName, serial)
+
+		device := mobile.NewDevice(mobile.PlatformIOS, serial, name, physicalState(hardware, deviceProps, conn))
+		device.Kind = mobile.KindDevice
+		device.StartTarget = serial
+		device.IDSerial = serial
+		devices = append(devices, device)
+	}
+
+	return devices, nil
+}
+
+func physicalState(hardware devicectlHardware, deviceProps devicectlDeviceProps, conn devicectlConnProps) string {
+	pairing := strings.ToLower(strings.TrimSpace(conn.PairingState))
+	if pairing != "" && pairing != "paired" {
+		if pairing == "unpaired" {
+			return "unauthorized"
+		}
+		return "offline"
+	}
+
+	if !conn.IsConnected && strings.ToLower(strings.TrimSpace(conn.TunnelState)) != "connected" {
+		return "offline"
+	}
+
+	tunnel := strings.ToLower(strings.TrimSpace(conn.TunnelState))
+	if tunnel != "" && tunnel != "connected" {
+		return "offline"
+	}
+
+	boot := strings.ToLower(strings.TrimSpace(deviceProps.BootState))
+	if boot != "" && boot != "booted" && boot != "running" {
+		return "stopped"
+	}
+
+	return "Booted"
+}
+
+func isZeroHardware(h devicectlHardware) bool {
+	return h.UDID == "" && h.Name == "" && h.Platform == "" && h.Reality == "" && h.DeviceType == "" && h.MarketingName == ""
+}
+
+func isZeroDeviceProps(p devicectlDeviceProps) bool {
+	return p.Name == "" && p.BootState == "" && p.DeveloperModeStatus == "" && !p.DDIServicesAvailable
+}
+
+func isZeroConnProps(p devicectlConnProps) bool {
+	return p.PairingState == "" && p.TunnelState == "" && !p.IsConnected && p.Authentication == ""
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func isIOSRuntime(runtime string) bool {
 	return strings.Contains(runtime, ".iOS-") || strings.HasSuffix(runtime, ".iOS")
 }
 
-// Launch starts bundleID on a booted simulator.
+// Launch starts bundleID on a booted simulator or ready physical iOS device.
 func (d *Driver) Launch(ctx context.Context, device mobile.Device, bundleID string) error {
-	if device.State != "Booted" {
-		return fmt.Errorf("device %s is %q; run \"xcrun simctl boot %s\" first", device.Name, device.State, device.Serial)
-	}
 	if _, err := d.runner.LookPath("xcrun"); err != nil {
 		return fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
 	}
 
+	if isPhysicalIOS(device) {
+		if device.DisplayState() != "running" {
+			return fmt.Errorf("device %s is %q; physical iOS device is not ready", device.Name, device.State)
+		}
+		_, stderr, err := d.runner.Run(ctx, "xcrun", "devicectl", "device", "process", "launch", "--device", device.Serial, bundleID)
+		if err != nil {
+			if msg := strings.TrimSpace(string(stderr)); msg != "" {
+				return fmt.Errorf("devicectl process launch: %s", msg)
+			}
+			return fmt.Errorf("devicectl process launch: %w", err)
+		}
+		return nil
+	}
+
+	if device.State != "Booted" {
+		return fmt.Errorf("device %s is %q; run \"xcrun simctl boot %s\" first", device.Name, device.State, device.Serial)
+	}
 	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "launch", device.Serial, bundleID)
 	if err != nil {
 		if msg := strings.TrimSpace(string(stderr)); msg != "" {
@@ -105,8 +283,15 @@ func (d *Driver) Launch(ctx context.Context, device mobile.Device, bundleID stri
 	return nil
 }
 
+func isPhysicalIOS(device mobile.Device) bool {
+	return device.Platform == mobile.PlatformIOS && device.Kind == mobile.KindDevice
+}
+
 // Log streams bundleID logs from a booted simulator using unified logging.
 func (d *Driver) Log(ctx context.Context, device mobile.Device, bundleID string, stdout, stderr io.Writer) error {
+	if isPhysicalIOS(device) {
+		return fmt.Errorf("log streaming is not supported on real iOS devices with Xcode-only tooling")
+	}
 	if device.State != "Booted" {
 		return fmt.Errorf("device %s is %q; run \"xcrun simctl boot %s\" first", device.Name, device.State, device.Serial)
 	}
@@ -174,10 +359,24 @@ func (d *Driver) bundleExecutable(ctx context.Context, appPath string) (string, 
 	return executable, nil
 }
 
-// Uninstall removes bundleID from a simulator, booted or not.
+// Uninstall removes bundleID from a simulator or physical iOS device.
 func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, bundleID string) error {
 	if _, err := d.runner.LookPath("xcrun"); err != nil {
 		return fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
+	}
+
+	if isPhysicalIOS(device) {
+		if device.DisplayState() != "running" {
+			return fmt.Errorf("device %s is %q; physical iOS device is not ready", device.Name, device.State)
+		}
+		_, stderr, err := d.runner.Run(ctx, "xcrun", "devicectl", "device", "uninstall", "app", "--device", device.Serial, bundleID)
+		if err != nil {
+			if msg := strings.TrimSpace(string(stderr)); msg != "" {
+				return fmt.Errorf("devicectl uninstall app: %s", msg)
+			}
+			return fmt.Errorf("devicectl uninstall app: %w", err)
+		}
+		return nil
 	}
 
 	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "uninstall", device.Serial, bundleID)
@@ -193,6 +392,9 @@ func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, bundleID s
 // Reset clears bundleID data and privacy permissions on a booted simulator.
 func (d *Driver) Reset(ctx context.Context, device mobile.Device, bundleID string) (mobile.ResetReport, error) {
 	var report mobile.ResetReport
+	if isPhysicalIOS(device) {
+		return report, fmt.Errorf("reset is not supported on real iOS devices")
+	}
 	if device.State != "Booted" {
 		return report, fmt.Errorf("device %s is %q; run \"xcrun simctl boot %s\" first", device.Name, device.State, device.Serial)
 	}

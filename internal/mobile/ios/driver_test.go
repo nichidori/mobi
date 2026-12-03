@@ -142,11 +142,132 @@ func TestListRunsSimctl(t *testing.T) {
 		t.Errorf("command = %q, want xcrun", runner.gotName)
 	}
 	wantArgs := []string{"simctl", "list", "devices", "available", "--json"}
-	if !reflect.DeepEqual(runner.gotArgs, wantArgs) {
+	if len(runner.gotCalls) == 0 || !reflect.DeepEqual(runner.gotCalls[0][1:], wantArgs) {
 		t.Errorf("args = %v, want %v", runner.gotArgs, wantArgs)
 	}
 	if len(devices) != 1 || devices[0].Name != "iPhone 15" {
 		t.Fatalf("devices = %+v, want one iPhone 15", devices)
+	}
+}
+
+func TestParseDevicectlDevicesPhysicalIOS(t *testing.T) {
+	output := `{
+		"result": {
+			"devices": [
+				{
+					"identifier": "coredevice-id",
+					"hardwareProperties": {
+						"udid": "00008110-001A2B3C4D5E801E",
+						"name": "iPhone 16",
+						"platform": "iOS",
+						"reality": "physical",
+						"deviceType": "iPhone",
+						"ddiServicesAvailable": true
+					},
+					"deviceProperties": {"name": "My iPhone", "bootState": "booted", "developerModeStatus": "enabled", "ddiServicesAvailable": true},
+					"connectionProperties": {"pairingState": "paired", "tunnelState": "connected", "isConnected": true}
+				},
+				{
+					"identifier": "sim-id",
+					"hardwareProperties": {"udid": "SIM", "platform": "iOS", "reality": "simulated"},
+					"deviceProperties": {"name": "iPhone 16", "bootState": "Booted"},
+					"connectionProperties": {"pairingState": "paired", "tunnelState": "connected", "isConnected": true}
+				},
+				{
+					"identifier": "watch-id",
+					"hardwareProperties": {"udid": "WATCH", "platform": "watchOS", "reality": "physical"},
+					"deviceProperties": {"name": "Watch", "bootState": "booted"},
+					"connectionProperties": {"pairingState": "paired", "tunnelState": "connected", "isConnected": true}
+				}
+			]
+		}
+	}`
+
+	devices, err := parseDevicectlDevices([]byte(output))
+	if err != nil {
+		t.Fatalf("parseDevicectlDevices() error = %v", err)
+	}
+	if len(devices) != 1 {
+		t.Fatalf("len(devices) = %d, want 1: %+v", len(devices), devices)
+	}
+
+	device := devices[0]
+	if device.Platform != mobile.PlatformIOS || device.Kind != mobile.KindDevice {
+		t.Fatalf("device = %+v, want physical iOS KindDevice", device)
+	}
+	if device.Serial != "00008110-001A2B3C4D5E801E" {
+		t.Fatalf("Serial = %q, want UDID", device.Serial)
+	}
+	if device.Name != "My iPhone" {
+		t.Fatalf("Name = %q, want My iPhone", device.Name)
+	}
+	if device.DisplayState() != "running" {
+		t.Fatalf("DisplayState() = %q, want running", device.DisplayState())
+	}
+	if !device.Usable() {
+		t.Fatalf("Usable() = false, want ready physical iOS true")
+	}
+}
+
+func TestLaunchPhysicalIOSDevice(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		ID:       "real1",
+		Name:     "My iPhone",
+		Platform: mobile.PlatformIOS,
+		Kind:     mobile.KindDevice,
+		Serial:   "00008110-001A2B3C4D5E801E",
+		State:    "Booted",
+	}
+
+	if err := New(runner).Launch(context.Background(), device, "com.example"); err != nil {
+		t.Fatalf("Launch() error = %v", err)
+	}
+	want := []string{"xcrun", "devicectl", "device", "process", "launch", "--device", device.Serial, "com.example"}
+	if len(runner.gotCalls) != 1 || !reflect.DeepEqual(runner.gotCalls[0], want) {
+		t.Fatalf("command = %v, want %v", runner.gotCalls, want)
+	}
+}
+
+func TestUninstallPhysicalIOSDevice(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		ID:       "real1",
+		Name:     "My iPhone",
+		Platform: mobile.PlatformIOS,
+		Kind:     mobile.KindDevice,
+		Serial:   "00008110-001A2B3C4D5E801E",
+		State:    "Booted",
+	}
+
+	if err := New(runner).Uninstall(context.Background(), device, "com.example"); err != nil {
+		t.Fatalf("Uninstall() error = %v", err)
+	}
+	want := []string{"xcrun", "devicectl", "device", "uninstall", "app", "--device", device.Serial, "com.example"}
+	if len(runner.gotCalls) != 1 || !reflect.DeepEqual(runner.gotCalls[0], want) {
+		t.Fatalf("command = %v, want %v", runner.gotCalls, want)
+	}
+}
+
+func TestResetAndLogUnsupportedOnPhysicalIOS(t *testing.T) {
+	device := mobile.Device{
+		ID:       "real1",
+		Name:     "My iPhone",
+		Platform: mobile.PlatformIOS,
+		Kind:     mobile.KindDevice,
+		Serial:   "00008110-001A2B3C4D5E801E",
+		State:    "Booted",
+	}
+	runner := &fakeRunner{}
+
+	if _, err := New(runner).Reset(context.Background(), device, "com.example"); err == nil || !strings.Contains(err.Error(), "reset is not supported on real iOS devices") {
+		t.Fatalf("Reset() error = %v, want unsupported physical iOS", err)
+	}
+	if err := New(runner).Log(context.Background(), device, "com.example", io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "log streaming is not supported on real iOS devices") {
+		t.Fatalf("Log() error = %v, want unsupported physical iOS", err)
+	}
+	if len(runner.gotCalls) != 0 || len(runner.gotStreamCalls) != 0 {
+		t.Fatalf("commands = %v / %v, want none", runner.gotCalls, runner.gotStreamCalls)
 	}
 }
 
