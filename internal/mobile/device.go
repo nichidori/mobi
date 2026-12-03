@@ -233,7 +233,7 @@ func (s *Service) SelectDevice(ctx context.Context, id string) (Device, error) {
 	if warnings := formatWarnings(result.Warnings); warnings != "" {
 		message += " (" + warnings + ")"
 	}
-	return Device{}, fmt.Errorf("%s; run \"mobi devices\" to see available devices", message)
+	return Device{}, fmt.Errorf("%s; run \"mobi device list\" to see available devices", message)
 }
 
 // SelectedDevice resolves the selected device against currently connected
@@ -244,7 +244,7 @@ func (s *Service) SelectedDevice(ctx context.Context) (Device, error) {
 		return Device{}, fmt.Errorf("read selected device: %w", err)
 	}
 	if id == "" {
-		return Device{}, fmt.Errorf("no device selected; run \"mobi devices\" and \"mobi set device <id>\"")
+		return Device{}, fmt.Errorf("no device selected; run \"mobi device list\" and \"mobi device set <id>\"")
 	}
 
 	result := s.ListDevices(ctx)
@@ -258,7 +258,7 @@ func (s *Service) SelectedDevice(ctx context.Context) (Device, error) {
 	if warnings := formatWarnings(result.Warnings); warnings != "" {
 		message += " (" + warnings + ")"
 	}
-	return Device{}, fmt.Errorf("%s; run \"mobi devices\" to see available devices", message)
+	return Device{}, fmt.Errorf("%s; run \"mobi device list\" to see available devices", message)
 }
 
 // Start starts a stopped emulator or simulator. It never launches an app.
@@ -273,7 +273,7 @@ func (s *Service) Start(ctx context.Context, id string, wait bool, timeout time.
 		id = strings.TrimSpace(id)
 	}
 	if id == "" {
-		return Device{}, fmt.Errorf("no device selected; run \"mobi devices -a\" and \"mobi set device <id>\" or pass a device ID")
+		return Device{}, fmt.Errorf("no device selected; run \"mobi device list -a\" and \"mobi device set <id>\" or pass a device ID")
 	}
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
@@ -286,7 +286,7 @@ func (s *Service) Start(ctx context.Context, id string, wait bool, timeout time.
 		if warnings := formatWarnings(result.Warnings); warnings != "" {
 			message += " (" + warnings + ")"
 		}
-		return Device{}, fmt.Errorf("%s; run \"mobi devices -a\" to see available devices", message)
+		return Device{}, fmt.Errorf("%s; run \"mobi device list -a\" to see available devices", message)
 	}
 	if device.Kind == KindDevice {
 		return Device{}, fmt.Errorf("start is not supported on real device %s", device.Name)

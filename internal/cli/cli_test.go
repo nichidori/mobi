@@ -142,7 +142,7 @@ func TestDevicesListsAndMarksSelected(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "devices", "-a")
+	code, stdout, stderr := runCLI(t, ctrl, "device", "list", "-a")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -181,7 +181,7 @@ func TestDevicesUnifiedStateOutput(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "devices", "-a")
+	code, stdout, stderr := runCLI(t, ctrl, "device", "list", "-a")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -227,7 +227,7 @@ func TestDevicesDefaultsToRunningAndAllFlagIncludesOthers(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "devices")
+	code, stdout, stderr := runCLI(t, ctrl, "device", "list")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -239,7 +239,7 @@ func TestDevicesDefaultsToRunningAndAllFlagIncludesOthers(t *testing.T) {
 		t.Fatalf("default output includes non-running devices: %q", stdout)
 	}
 
-	for _, args := range [][]string{{"devices", "-a"}, {"devices", "--all"}} {
+	for _, args := range [][]string{{"device", "list", "-a"}, {"device", "list", "--all"}} {
 		code, stdout, stderr = runCLI(t, ctrl, args...)
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0 for %v (stderr %q)", code, args, stderr)
@@ -262,11 +262,11 @@ func TestDevicesNoRunningDevices(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "devices")
+	code, stdout, stderr := runCLI(t, ctrl, "device", "list")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
-	if !strings.Contains(stdout, `No running devices found. Use "mobi devices -a" to list all devices.`) {
+	if !strings.Contains(stdout, `No running devices found. Use "mobi device list -a" to list all devices.`) {
 		t.Fatalf("stdout = %q, want no-running message", stdout)
 	}
 }
@@ -281,7 +281,7 @@ func TestDevicesWarningsAndSelectedError(t *testing.T) {
 		},
 	}
 
-	code, _, stderr := runCLI(t, ctrl, "devices")
+	code, _, stderr := runCLI(t, ctrl, "device", "list")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
@@ -294,7 +294,7 @@ func TestDevicesWarningsAndSelectedError(t *testing.T) {
 }
 
 func TestDevicesNoDevices(t *testing.T) {
-	code, stdout, stderr := runCLI(t, &fakeController{result: mobile.ListResult{Ready: 1}}, "devices")
+	code, stdout, stderr := runCLI(t, &fakeController{result: mobile.ListResult{Ready: 1}}, "device", "list")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
@@ -313,7 +313,7 @@ func TestDevicesNoTools(t *testing.T) {
 		},
 	}
 
-	code, _, stderr := runCLI(t, ctrl, "devices")
+	code, _, stderr := runCLI(t, ctrl, "device", "list")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -323,7 +323,7 @@ func TestDevicesNoTools(t *testing.T) {
 }
 
 func TestDevicesRejectsExtraArgs(t *testing.T) {
-	code, _, stderr := runCLI(t, &fakeController{}, "devices", "extra")
+	code, _, stderr := runCLI(t, &fakeController{}, "device", "list", "extra")
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2", code)
 	}
@@ -333,11 +333,11 @@ func TestDevicesRejectsExtraArgs(t *testing.T) {
 }
 
 func TestDevicesHelp(t *testing.T) {
-	code, _, stderr := runCLI(t, &fakeController{}, "devices", "-h")
+	code, _, stderr := runCLI(t, &fakeController{}, "device", "list", "-h")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if !strings.Contains(stderr, "mobi devices") {
+	if !strings.Contains(stderr, "mobi device list") {
 		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }
@@ -352,7 +352,7 @@ func TestSetDevice(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "set", "device", "a1b2c3d4")
+	code, stdout, stderr := runCLI(t, ctrl, "device", "set", "a1b2c3d4")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -377,7 +377,7 @@ func TestSetDeviceWarnsWhenNotReady(t *testing.T) {
 		},
 	}
 
-	code, _, stderr := runCLI(t, ctrl, "set", "device", "a1b2c3d4")
+	code, _, stderr := runCLI(t, ctrl, "device", "set", "a1b2c3d4")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
@@ -389,7 +389,7 @@ func TestSetDeviceWarnsWhenNotReady(t *testing.T) {
 func TestSetDeviceUnknown(t *testing.T) {
 	ctrl := &fakeController{selectErr: errors.New("device not found")}
 
-	code, _, stderr := runCLI(t, ctrl, "set", "device", "nope")
+	code, _, stderr := runCLI(t, ctrl, "device", "set", "nope")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -403,10 +403,9 @@ func TestSetDeviceUsageErrors(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "missing subcommand", args: []string{"set"}},
-		{name: "unknown subcommand", args: []string{"set", "nope"}},
-		{name: "missing id", args: []string{"set", "device"}},
-		{name: "extra args", args: []string{"set", "device", "a", "b"}},
+		{name: "missing subcommand", args: []string{"device", "set"}},
+		{name: "missing id", args: []string{"device", "set"}},
+		{name: "extra args", args: []string{"device", "set", "a", "b"}},
 	}
 
 	for _, tt := range tests {
@@ -415,7 +414,7 @@ func TestSetDeviceUsageErrors(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
-			if !strings.Contains(stderr, "mobi set") {
+			if !strings.Contains(stderr, "mobi device set") {
 				t.Errorf("stderr = %q, want usage", stderr)
 			}
 		})
@@ -423,11 +422,11 @@ func TestSetDeviceUsageErrors(t *testing.T) {
 }
 
 func TestSetHelp(t *testing.T) {
-	code, stdout, _ := runCLI(t, &fakeController{}, "set", "help")
+	code, stdout, _ := runCLI(t, &fakeController{}, "device", "set", "help")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if !strings.Contains(stdout, "mobi set device") {
+	if !strings.Contains(stdout, "mobi device set") {
 		t.Errorf("stdout = %q, want usage", stdout)
 	}
 }
@@ -437,7 +436,7 @@ func TestStartDefaultsAndFlags(t *testing.T) {
 		startDevice: mobile.Device{ID: "ios1", Name: "iPhone 18 Pro", Kind: mobile.KindSimulator},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "start", "ios1")
+	code, stdout, stderr := runCLI(t, ctrl, "device", "start", "ios1")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -454,7 +453,7 @@ func TestStartDefaultsAndFlags(t *testing.T) {
 		t.Fatalf("stdout = %q, want started message", stdout)
 	}
 
-	code, _, stderr = runCLI(t, ctrl, "start", "ios1", "--no-wait", "--timeout=30s")
+	code, _, stderr = runCLI(t, ctrl, "device", "start", "ios1", "--no-wait", "--timeout=30s")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -469,7 +468,7 @@ func TestStartDefaultsAndFlags(t *testing.T) {
 func TestStartError(t *testing.T) {
 	ctrl := &fakeController{startErr: errors.New("not a simulator")}
 
-	code, _, stderr := runCLI(t, ctrl, "start", "and1")
+	code, _, stderr := runCLI(t, ctrl, "device", "start", "and1")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -479,15 +478,15 @@ func TestStartError(t *testing.T) {
 }
 
 func TestStartUsage(t *testing.T) {
-	code, _, stderr := runCLI(t, &fakeController{}, "start", "a", "b")
+	code, _, stderr := runCLI(t, &fakeController{}, "device", "start", "a", "b")
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2", code)
 	}
-	if !strings.Contains(stderr, "mobi start") {
+	if !strings.Contains(stderr, "mobi device start") {
 		t.Fatalf("stderr = %q, want usage", stderr)
 	}
 
-	code, _, stderr = runCLI(t, &fakeController{}, "start", "--timeout=0s")
+	code, _, stderr = runCLI(t, &fakeController{}, "device", "start", "--timeout=0s")
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2 for invalid timeout", code)
 	}
@@ -503,7 +502,7 @@ func TestLaunch(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "launch", "com.example")
+	code, stdout, stderr := runCLI(t, ctrl, "app", "launch", "com.example")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -521,7 +520,7 @@ func TestLaunch(t *testing.T) {
 func TestLaunchError(t *testing.T) {
 	ctrl := &fakeController{launchErr: errors.New("app is not installed")}
 
-	code, _, stderr := runCLI(t, ctrl, "launch", "com.example")
+	code, _, stderr := runCLI(t, ctrl, "app", "launch", "com.example")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -535,8 +534,8 @@ func TestLaunchUsageErrors(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "missing package", args: []string{"launch"}},
-		{name: "extra args", args: []string{"launch", "com.example", "extra"}},
+		{name: "missing package", args: []string{"app", "launch"}},
+		{name: "extra args", args: []string{"app", "launch", "com.example", "extra"}},
 	}
 
 	for _, tt := range tests {
@@ -545,7 +544,7 @@ func TestLaunchUsageErrors(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
-			if !strings.Contains(stderr, "mobi launch") {
+			if !strings.Contains(stderr, "mobi app launch") {
 				t.Errorf("stderr = %q, want usage", stderr)
 			}
 		})
@@ -553,11 +552,11 @@ func TestLaunchUsageErrors(t *testing.T) {
 }
 
 func TestLaunchHelp(t *testing.T) {
-	code, _, stderr := runCLI(t, &fakeController{}, "launch", "-h")
+	code, _, stderr := runCLI(t, &fakeController{}, "app", "launch", "-h")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if !strings.Contains(stderr, "mobi launch") {
+	if !strings.Contains(stderr, "mobi app launch") {
 		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }
@@ -572,7 +571,7 @@ func TestUninstall(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "uninstall", "com.example")
+	code, stdout, stderr := runCLI(t, ctrl, "app", "uninstall", "com.example")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -590,7 +589,7 @@ func TestUninstall(t *testing.T) {
 func TestUninstallError(t *testing.T) {
 	ctrl := &fakeController{uninstallErr: errors.New("app is not installed")}
 
-	code, _, stderr := runCLI(t, ctrl, "uninstall", "com.example")
+	code, _, stderr := runCLI(t, ctrl, "app", "uninstall", "com.example")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -604,8 +603,8 @@ func TestUninstallUsageErrors(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "missing package", args: []string{"uninstall"}},
-		{name: "extra args", args: []string{"uninstall", "com.example", "extra"}},
+		{name: "missing package", args: []string{"app", "uninstall"}},
+		{name: "extra args", args: []string{"app", "uninstall", "com.example", "extra"}},
 	}
 
 	for _, tt := range tests {
@@ -614,7 +613,7 @@ func TestUninstallUsageErrors(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
-			if !strings.Contains(stderr, "mobi uninstall") {
+			if !strings.Contains(stderr, "mobi app uninstall") {
 				t.Errorf("stderr = %q, want usage", stderr)
 			}
 		})
@@ -622,11 +621,11 @@ func TestUninstallUsageErrors(t *testing.T) {
 }
 
 func TestUninstallHelp(t *testing.T) {
-	code, _, stderr := runCLI(t, &fakeController{}, "uninstall", "-h")
+	code, _, stderr := runCLI(t, &fakeController{}, "app", "uninstall", "-h")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if !strings.Contains(stderr, "mobi uninstall") {
+	if !strings.Contains(stderr, "mobi app uninstall") {
 		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }
@@ -642,7 +641,7 @@ func TestResetAndroid(t *testing.T) {
 		resetReport: mobile.ResetReport{DataCleared: true, PermissionsReset: 3},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "reset", "com.example")
+	code, stdout, stderr := runCLI(t, ctrl, "app", "reset", "com.example")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -666,7 +665,7 @@ func TestResetIOS(t *testing.T) {
 		resetReport: mobile.ResetReport{DataCleared: true, PermissionsReset: -1},
 	}
 
-	code, stdout, _ := runCLI(t, ctrl, "reset", "com.example")
+	code, stdout, _ := runCLI(t, ctrl, "app", "reset", "com.example")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
@@ -686,7 +685,7 @@ func TestResetWarnings(t *testing.T) {
 		},
 	}
 
-	code, _, stderr := runCLI(t, ctrl, "reset", "com.example")
+	code, _, stderr := runCLI(t, ctrl, "app", "reset", "com.example")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
@@ -701,7 +700,7 @@ func TestResetError(t *testing.T) {
 		resetErr:    errors.New("permission reset failed"),
 	}
 
-	code, _, stderr := runCLI(t, ctrl, "reset", "com.example")
+	code, _, stderr := runCLI(t, ctrl, "app", "reset", "com.example")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -715,8 +714,8 @@ func TestResetUsageErrors(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "missing package", args: []string{"reset"}},
-		{name: "extra args", args: []string{"reset", "com.example", "extra"}},
+		{name: "missing package", args: []string{"app", "reset"}},
+		{name: "extra args", args: []string{"app", "reset", "com.example", "extra"}},
 	}
 
 	for _, tt := range tests {
@@ -725,7 +724,7 @@ func TestResetUsageErrors(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
-			if !strings.Contains(stderr, "mobi reset") {
+			if !strings.Contains(stderr, "mobi app reset") {
 				t.Errorf("stderr = %q, want usage", stderr)
 			}
 		})
@@ -733,11 +732,11 @@ func TestResetUsageErrors(t *testing.T) {
 }
 
 func TestResetHelp(t *testing.T) {
-	code, _, stderr := runCLI(t, &fakeController{}, "reset", "-h")
+	code, _, stderr := runCLI(t, &fakeController{}, "app", "reset", "-h")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if !strings.Contains(stderr, "mobi reset") {
+	if !strings.Contains(stderr, "mobi app reset") {
 		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }
@@ -752,7 +751,7 @@ func TestLogStreamsOutput(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "log", "com.example")
+	code, stdout, stderr := runCLI(t, ctrl, "app", "log", "com.example")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -770,7 +769,7 @@ func TestLogStreamsOutput(t *testing.T) {
 func TestLogError(t *testing.T) {
 	ctrl := &fakeController{logErr: errors.New("log stream failed")}
 
-	code, _, stderr := runCLI(t, ctrl, "log", "com.example")
+	code, _, stderr := runCLI(t, ctrl, "app", "log", "com.example")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -784,8 +783,8 @@ func TestLogUsageErrors(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "missing package", args: []string{"log"}},
-		{name: "extra args", args: []string{"log", "com.example", "extra"}},
+		{name: "missing package", args: []string{"app", "log"}},
+		{name: "extra args", args: []string{"app", "log", "com.example", "extra"}},
 	}
 
 	for _, tt := range tests {
@@ -794,7 +793,7 @@ func TestLogUsageErrors(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
-			if !strings.Contains(stderr, "mobi log") {
+			if !strings.Contains(stderr, "mobi app log") {
 				t.Errorf("stderr = %q, want usage", stderr)
 			}
 		})
@@ -802,11 +801,11 @@ func TestLogUsageErrors(t *testing.T) {
 }
 
 func TestLogHelp(t *testing.T) {
-	code, _, stderr := runCLI(t, &fakeController{}, "log", "-h")
+	code, _, stderr := runCLI(t, &fakeController{}, "app", "log", "-h")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if !strings.Contains(stderr, "mobi log") {
+	if !strings.Contains(stderr, "mobi app log") {
 		t.Errorf("stderr = %q, want usage", stderr)
 	}
 }

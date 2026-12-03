@@ -25,13 +25,8 @@ Usage:
   mobi <command> [flags]
 
 Commands:
-  devices     List connected devices
-  launch      Launch an app by package name
-  log         Stream app logs
-  reset       Clear app data and permissions
-  set         Select a device for subsequent commands
-  start       Start an emulator or simulator
-  uninstall   Uninstall an app by package name
+  app         App operations: launch, log, reset, uninstall
+  device      Device operations: list, set, start
   version     Print version information
   help        Print this help text
 
@@ -40,7 +35,7 @@ Flags:
 `
 
 const devicesUsage = `Usage:
-  mobi devices [-a]
+  mobi device list [-a]
 
 List connected Android devices, iOS simulators, and physical iOS devices. Only running devices are
 listed by default; use -a or --all to include non-running devices. The selected
@@ -50,42 +45,59 @@ unknown. Sort order is platform, name, state, then ID.
 `
 
 const startUsage = `Usage:
-  mobi start [deviceId] [--wait|--no-wait] [--timeout=2m]
+  mobi device start [deviceId] [--wait|--no-wait] [--timeout=2m]
 
 Start an Android emulator or iOS simulator. Does not launch an app. If
 deviceId is omitted, the selected device is used. Real hardware is not
 startable. Defaults to --wait and --timeout=2m.
 `
 
+const deviceUsage = `Usage:
+  mobi device list [-a]
+  mobi device set <deviceId>
+  mobi device start [deviceId] [--wait|--no-wait] [--timeout=2m]
+
+Device operations.
+`
+
+const appUsage = `Usage:
+  mobi app launch <packageName>
+  mobi app log <packageName>
+  mobi app reset <packageName>
+  mobi app uninstall <packageName>
+
+App operations.
+`
+
 const setUsage = `Usage:
-  mobi set device <deviceId>
+  mobi device set <deviceId>
 
 Set the device used by subsequent commands.
 `
 
 const launchUsage = `Usage:
-  mobi launch <packageName>
+  mobi app launch <packageName>
 
 Launch an app on the selected device. On Android this is a package name; on
 iOS Simulator it is a bundle identifier.
 `
 
 const uninstallUsage = `Usage:
-  mobi uninstall <packageName>
+  mobi app uninstall <packageName>
 
 Uninstall an app from the selected device. On Android this is a package name;
 on iOS Simulator it is a bundle identifier.
 `
 
 const logUsage = `Usage:
-  mobi log <packageName>
+  mobi app log <packageName>
 
 Stream logs from an app on the selected device until interrupted. On Android
 this is a package name; on iOS Simulator it is a bundle identifier.
 `
 
 const resetUsage = `Usage:
-  mobi reset <packageName>
+  mobi app reset <packageName>
 
 Clear app data and reset permissions on the selected device. On Android this
 is a package name; on iOS Simulator it is a bundle identifier.
@@ -134,20 +146,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 	case "version":
 		fmt.Fprintf(stdout, "mobi %s\n", version.Version)
 		return 0
-	case "devices":
-		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
-	case "launch":
-		return cmdLaunch(ctx, args[1:], stdout, stderr, ctrl)
-	case "log":
-		return cmdLog(ctx, args[1:], stdout, stderr, ctrl)
-	case "reset":
-		return cmdReset(ctx, args[1:], stdout, stderr, ctrl)
-	case "set":
-		return cmdSet(ctx, args[1:], stdout, stderr, ctrl)
-	case "start":
-		return cmdStart(ctx, args[1:], stdout, stderr, ctrl)
-	case "uninstall":
-		return cmdUninstall(ctx, args[1:], stdout, stderr, ctrl)
+	case "app":
+		return cmdApp(ctx, args[1:], stdout, stderr, ctrl)
+	case "device":
+		return cmdDevice(ctx, args[1:], stdout, stderr, ctrl)
 	default:
 		fmt.Fprintf(stderr, "mobi: unknown command %q\n\n", args[0])
 		fmt.Fprint(stderr, usage)
@@ -155,8 +157,60 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 	}
 }
 
+func cmdDevice(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "mobi device: missing subcommand")
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, deviceUsage)
+		return 2
+	}
+
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, deviceUsage)
+		return 0
+	case "list":
+		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
+	case "set":
+		return cmdSetDevice(ctx, args[1:], stdout, stderr, ctrl)
+	case "start":
+		return cmdStart(ctx, args[1:], stdout, stderr, ctrl)
+	default:
+		fmt.Fprintf(stderr, "mobi device: unknown subcommand %q\n\n", args[0])
+		fmt.Fprint(stderr, deviceUsage)
+		return 2
+	}
+}
+
+func cmdApp(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "mobi app: missing subcommand")
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, appUsage)
+		return 2
+	}
+
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, appUsage)
+		return 0
+	case "launch":
+		return cmdLaunch(ctx, args[1:], stdout, stderr, ctrl)
+	case "log":
+		return cmdLog(ctx, args[1:], stdout, stderr, ctrl)
+	case "reset":
+		return cmdReset(ctx, args[1:], stdout, stderr, ctrl)
+	case "uninstall":
+		return cmdUninstall(ctx, args[1:], stdout, stderr, ctrl)
+	default:
+		fmt.Fprintf(stderr, "mobi app: unknown subcommand %q\n\n", args[0])
+		fmt.Fprint(stderr, appUsage)
+		return 2
+	}
+}
+
 func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
-	flags := flag.NewFlagSet("mobi devices", flag.ContinueOnError)
+	flags := flag.NewFlagSet("mobi device list", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, devicesUsage) }
 	all := flags.Bool("a", false, "list all devices, not just running devices")
@@ -169,7 +223,7 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 		return 2
 	}
 	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "mobi devices: unexpected argument %q\n\n", flags.Arg(0))
+		fmt.Fprintf(stderr, "mobi device list: unexpected argument %q\n\n", flags.Arg(0))
 		fmt.Fprint(stderr, devicesUsage)
 		return 2
 	}
@@ -204,7 +258,7 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 		devices = running
 	}
 	if len(devices) == 0 {
-		fmt.Fprintln(stdout, `No running devices found. Use "mobi devices -a" to list all devices.`)
+		fmt.Fprintln(stdout, `No running devices found. Use "mobi device list -a" to list all devices.`)
 		return 0
 	}
 
@@ -226,7 +280,7 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 }
 
 func cmdStart(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
-	flags := flag.NewFlagSet("mobi start", flag.ContinueOnError)
+	flags := flag.NewFlagSet("mobi device start", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, startUsage) }
 
@@ -251,12 +305,12 @@ func cmdStart(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl
 		}
 	}
 	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "mobi start: unexpected argument %q\n\n", flags.Arg(0))
+		fmt.Fprintf(stderr, "mobi device start: unexpected argument %q\n\n", flags.Arg(0))
 		fmt.Fprint(stderr, startUsage)
 		return 2
 	}
 	if *timeout <= 0 {
-		fmt.Fprintln(stderr, "mobi start: timeout must be greater than zero")
+		fmt.Fprintln(stderr, "mobi device start: timeout must be greater than zero")
 		fmt.Fprintln(stderr)
 		fmt.Fprint(stderr, startUsage)
 		return 2
@@ -273,7 +327,7 @@ func cmdStart(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl
 }
 
 func cmdLaunch(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
-	flags := flag.NewFlagSet("mobi launch", flag.ContinueOnError)
+	flags := flag.NewFlagSet("mobi app launch", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, launchUsage) }
 
@@ -285,9 +339,9 @@ func cmdLaunch(ctx context.Context, args []string, stdout, stderr io.Writer, ctr
 	}
 	if flags.NArg() != 1 {
 		if flags.NArg() == 0 {
-			fmt.Fprintln(stderr, "mobi launch: missing package name")
+			fmt.Fprintln(stderr, "mobi app launch: missing package name")
 		} else {
-			fmt.Fprintf(stderr, "mobi launch: unexpected argument %q\n", flags.Arg(1))
+			fmt.Fprintf(stderr, "mobi app launch: unexpected argument %q\n", flags.Arg(1))
 		}
 		fmt.Fprintln(stderr)
 		fmt.Fprint(stderr, launchUsage)
@@ -306,7 +360,7 @@ func cmdLaunch(ctx context.Context, args []string, stdout, stderr io.Writer, ctr
 }
 
 func cmdUninstall(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
-	flags := flag.NewFlagSet("mobi uninstall", flag.ContinueOnError)
+	flags := flag.NewFlagSet("mobi app uninstall", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, uninstallUsage) }
 
@@ -318,9 +372,9 @@ func cmdUninstall(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	}
 	if flags.NArg() != 1 {
 		if flags.NArg() == 0 {
-			fmt.Fprintln(stderr, "mobi uninstall: missing package name")
+			fmt.Fprintln(stderr, "mobi app uninstall: missing package name")
 		} else {
-			fmt.Fprintf(stderr, "mobi uninstall: unexpected argument %q\n", flags.Arg(1))
+			fmt.Fprintf(stderr, "mobi app uninstall: unexpected argument %q\n", flags.Arg(1))
 		}
 		fmt.Fprintln(stderr)
 		fmt.Fprint(stderr, uninstallUsage)
@@ -339,7 +393,7 @@ func cmdUninstall(ctx context.Context, args []string, stdout, stderr io.Writer, 
 }
 
 func cmdLog(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
-	flags := flag.NewFlagSet("mobi log", flag.ContinueOnError)
+	flags := flag.NewFlagSet("mobi app log", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, logUsage) }
 
@@ -351,9 +405,9 @@ func cmdLog(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl c
 	}
 	if flags.NArg() != 1 {
 		if flags.NArg() == 0 {
-			fmt.Fprintln(stderr, "mobi log: missing package name")
+			fmt.Fprintln(stderr, "mobi app log: missing package name")
 		} else {
-			fmt.Fprintf(stderr, "mobi log: unexpected argument %q\n", flags.Arg(1))
+			fmt.Fprintf(stderr, "mobi app log: unexpected argument %q\n", flags.Arg(1))
 		}
 		fmt.Fprintln(stderr)
 		fmt.Fprint(stderr, logUsage)
@@ -368,7 +422,7 @@ func cmdLog(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl c
 }
 
 func cmdReset(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
-	flags := flag.NewFlagSet("mobi reset", flag.ContinueOnError)
+	flags := flag.NewFlagSet("mobi app reset", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, resetUsage) }
 
@@ -380,9 +434,9 @@ func cmdReset(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl
 	}
 	if flags.NArg() != 1 {
 		if flags.NArg() == 0 {
-			fmt.Fprintln(stderr, "mobi reset: missing package name")
+			fmt.Fprintln(stderr, "mobi app reset: missing package name")
 		} else {
-			fmt.Fprintf(stderr, "mobi reset: unexpected argument %q\n", flags.Arg(1))
+			fmt.Fprintf(stderr, "mobi app reset: unexpected argument %q\n", flags.Arg(1))
 		}
 		fmt.Fprintln(stderr)
 		fmt.Fprint(stderr, resetUsage)
@@ -423,29 +477,13 @@ func resetSummary(report mobile.ResetReport) string {
 	return strings.Join(parts, ", ")
 }
 
-func cmdSet(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, "mobi set: missing subcommand")
-		fmt.Fprintln(stderr)
-		fmt.Fprint(stderr, setUsage)
-		return 2
-	}
-
-	switch args[0] {
-	case "help", "-h", "--help":
+func cmdSetDevice(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		fmt.Fprint(stdout, setUsage)
 		return 0
-	case "device":
-		return cmdSetDevice(ctx, args[1:], stdout, stderr, ctrl)
-	default:
-		fmt.Fprintf(stderr, "mobi set: unknown subcommand %q\n\n", args[0])
-		fmt.Fprint(stderr, setUsage)
-		return 2
 	}
-}
 
-func cmdSetDevice(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
-	flags := flag.NewFlagSet("mobi set device", flag.ContinueOnError)
+	flags := flag.NewFlagSet("mobi device set", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, setUsage) }
 
@@ -457,9 +495,9 @@ func cmdSetDevice(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	}
 	if flags.NArg() != 1 {
 		if flags.NArg() == 0 {
-			fmt.Fprintln(stderr, "mobi set device: missing device ID")
+			fmt.Fprintln(stderr, "mobi device set: missing device ID")
 		} else {
-			fmt.Fprintf(stderr, "mobi set device: unexpected argument %q\n", flags.Arg(1))
+			fmt.Fprintf(stderr, "mobi device set: unexpected argument %q\n", flags.Arg(1))
 		}
 		fmt.Fprintln(stderr)
 		fmt.Fprint(stderr, setUsage)
