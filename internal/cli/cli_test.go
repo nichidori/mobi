@@ -128,7 +128,7 @@ func TestDevicesListsAndMarksSelected(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "devices")
+	code, stdout, stderr := runCLI(t, ctrl, "devices", "-a")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -167,7 +167,7 @@ func TestDevicesUnifiedStateOutput(t *testing.T) {
 		},
 	}
 
-	code, stdout, stderr := runCLI(t, ctrl, "devices")
+	code, stdout, stderr := runCLI(t, ctrl, "devices", "-a")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
 	}
@@ -197,6 +197,63 @@ func TestDevicesUnifiedStateOutput(t *testing.T) {
 	}
 	if strings.Contains(stdout, "Booted") || strings.Contains(stdout, "Shutdown") || strings.Contains(stdout, " STATE=device") || strings.Contains(stdout, "\tdevice") {
 		t.Errorf("stdout contains raw platform state instead of unified label: %q", stdout)
+	}
+}
+
+func TestDevicesDefaultsToRunningAndAllFlagIncludesOthers(t *testing.T) {
+	ctrl := &fakeController{
+		result: mobile.ListResult{
+			Ready: 2,
+			Devices: []mobile.Device{
+				{ID: "and1", Name: "Pixel", Platform: mobile.PlatformAndroid, State: "device"},
+				{ID: "and2", Name: "Pixel", Platform: mobile.PlatformAndroid, State: "offline"},
+				{ID: "ios1", Name: "iPhone", Platform: mobile.PlatformIOS, State: "Booted"},
+				{ID: "ios2", Name: "iPhone", Platform: mobile.PlatformIOS, State: "Shutdown"},
+			},
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "devices")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("default output has %d lines, want header + 2 running rows: %q", len(lines), stdout)
+	}
+	if strings.Contains(stdout, "offline") || strings.Contains(stdout, "stopped") {
+		t.Fatalf("default output includes non-running devices: %q", stdout)
+	}
+
+	for _, args := range [][]string{{"devices", "-a"}, {"devices", "--all"}} {
+		code, stdout, stderr = runCLI(t, ctrl, args...)
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 for %v (stderr %q)", code, args, stderr)
+		}
+		lines = strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+		if len(lines) != 5 {
+			t.Fatalf("%v output has %d lines, want header + 4 rows: %q", args, len(lines), stdout)
+		}
+		if !strings.Contains(stdout, "offline") || !strings.Contains(stdout, "stopped") {
+			t.Fatalf("%v output missing non-running devices: %q", args, stdout)
+		}
+	}
+}
+
+func TestDevicesNoRunningDevices(t *testing.T) {
+	ctrl := &fakeController{
+		result: mobile.ListResult{
+			Ready:   1,
+			Devices: []mobile.Device{{ID: "ios1", Name: "iPhone", Platform: mobile.PlatformIOS, State: "Shutdown"}},
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "devices")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if !strings.Contains(stdout, `No running devices found. Use "mobi devices -a" to list all devices.`) {
+		t.Fatalf("stdout = %q, want no-running message", stdout)
 	}
 }
 

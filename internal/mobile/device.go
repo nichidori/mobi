@@ -143,6 +143,10 @@ func (s *Service) ListDevices(ctx context.Context) ListResult {
 		if a.Name != b.Name {
 			return a.Name < b.Name
 		}
+		aState, bState := a.DisplayState(), b.DisplayState()
+		if aState != bState {
+			return aState < bState
+		}
 		return a.ID < b.ID
 	})
 

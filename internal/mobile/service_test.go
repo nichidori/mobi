@@ -108,6 +108,57 @@ func TestListDevicesSortsAndCollectsWarnings(t *testing.T) {
 	}
 }
 
+func TestListDevicesSortsPlatformNameStateID(t *testing.T) {
+	service := NewService(
+		config.NewStore(filepath.Join(t.TempDir(), "config.json")),
+		fakeDriver{
+			platform: PlatformIOS,
+			devices: []Device{
+				{ID: "ios-z", Name: "iPhone", Platform: PlatformIOS, State: "Shutdown"},
+			},
+		},
+		fakeDriver{
+			platform: PlatformAndroid,
+			devices: []Device{
+				{ID: "and-running", Name: "Pixel", Platform: PlatformAndroid, State: "device"},
+				{ID: "and-unknown", Name: "Pixel", Platform: PlatformAndroid, State: "mystery"},
+				{ID: "and-offline-b", Name: "Pixel", Platform: PlatformAndroid, State: "offline"},
+				{ID: "and-offline-a", Name: "Pixel", Platform: PlatformAndroid, State: "offline"},
+				{ID: "and-unauthorized", Name: "Pixel", Platform: PlatformAndroid, State: "unauthorized"},
+				{ID: "and-alice", Name: "Alice", Platform: PlatformAndroid, State: "offline"},
+			},
+		},
+	)
+
+	result := service.ListDevices(context.Background())
+	if len(result.Devices) != 7 {
+		t.Fatalf("len(devices) = %d, want 7", len(result.Devices))
+	}
+
+	wantIDs := []string{
+		"and-alice",
+		"and-offline-a",
+		"and-offline-b",
+		"and-running",
+		"and-unauthorized",
+		"and-unknown",
+		"ios-z",
+	}
+	for i, want := range wantIDs {
+		if got := result.Devices[i].ID; got != want {
+			t.Fatalf("device[%d].ID = %q, want %q; order=%+v", i, got, want, result.Devices)
+		}
+	}
+
+	// Sorting by display state must not rewrite raw readiness state.
+	if result.Devices[3].State != "device" {
+		t.Fatalf("running Android raw State = %q, want device", result.Devices[3].State)
+	}
+	if result.Devices[6].State != "Shutdown" {
+		t.Fatalf("iOS raw State = %q, want Shutdown", result.Devices[6].State)
+	}
+}
+
 func TestSelectedIDFromConfig(t *testing.T) {
 	t.Setenv("MOBI_DEVICE", "")
 

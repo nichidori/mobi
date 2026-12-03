@@ -38,11 +38,13 @@ Flags:
 `
 
 const devicesUsage = `Usage:
-  mobi devices
+  mobi devices [-a]
 
-List connected Android devices and iOS simulators. The selected device is
-marked with *. STATE uses shared labels across platforms: running, stopped,
-offline, unauthorized, or unknown.
+List connected Android devices and iOS simulators. Only running devices are
+listed by default; use -a or --all to include non-running devices. The selected
+device is marked with *. STATE uses shared labels across platforms: running,
+stopped, offline, unauthorized, or unknown. Sort order is platform, name, state,
+then ID.
 `
 
 const setUsage = `Usage:
@@ -144,6 +146,8 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 	flags := flag.NewFlagSet("mobi devices", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, devicesUsage) }
+	all := flags.Bool("a", false, "list all devices, not just running devices")
+	flags.BoolVar(all, "all", false, "list all devices, not just running devices")
 
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -176,9 +180,24 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 		return 0
 	}
 
+	devices := result.Devices
+	if !*all {
+		running := make([]mobile.Device, 0, len(result.Devices))
+		for _, device := range result.Devices {
+			if device.DisplayState() == "running" {
+				running = append(running, device)
+			}
+		}
+		devices = running
+	}
+	if len(devices) == 0 {
+		fmt.Fprintln(stdout, `No running devices found. Use "mobi devices -a" to list all devices.`)
+		return 0
+	}
+
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tPLATFORM\tNAME\tSTATE")
-	for _, device := range result.Devices {
+	for _, device := range devices {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s", device.ID, device.Platform, device.Name, device.DisplayState())
 		if device.ID == selected {
 			fmt.Fprint(tw, "\t*")

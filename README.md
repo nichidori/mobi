@@ -6,7 +6,8 @@ wraps `adb` and `xcrun` behind one interface.
 ## Commands
 
 ```sh
-mobi devices                  # list connected devices and simulators
+mobi devices                  # list running devices and simulators
+mobi devices -a               # list all devices, including non-running
 mobi set device <deviceId>    # select a device for subsequent commands
 mobi launch <packageName>     # launch an app (Android package or iOS bundle ID)
 mobi log <packageName>        # stream app logs until interrupted
@@ -17,6 +18,10 @@ mobi version                  # print version information
 
 `mobi devices` marks the selected device with `*`. Set `MOBI_DEVICE=<device-id>`
 to override the saved selection.
+
+Only running devices are listed by default. Use `mobi devices -a` (or
+`mobi devices --all`) to include non-running devices. Devices are sorted by
+platform, name, state, then ID.
 
 `STATE` uses shared labels on Android and iOS:
 
