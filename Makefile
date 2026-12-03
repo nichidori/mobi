@@ -1,5 +1,5 @@
 BINARY  := bin/mobi
-VERSION ?= 0.2.0
+VERSION ?= 0.2.1
 LDFLAGS := -X github.com/nichidori/mobi/internal/version.Version=$(VERSION)
 
 .PHONY: build run test fmt vet clean
