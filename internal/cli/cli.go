@@ -41,7 +41,8 @@ const devicesUsage = `Usage:
   mobi devices
 
 List connected Android devices and iOS simulators. The selected device is
-marked with *.
+marked with *. STATE uses shared labels across platforms: running, stopped,
+offline, unauthorized, or unknown.
 `
 
 const setUsage = `Usage:
@@ -178,7 +179,7 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tPLATFORM\tNAME\tSTATE")
 	for _, device := range result.Devices {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s", device.ID, device.Platform, device.Name, device.State)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s", device.ID, device.Platform, device.Name, device.DisplayState())
 		if device.ID == selected {
 			fmt.Fprint(tw, "\t*")
 		}

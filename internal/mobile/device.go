@@ -52,6 +52,25 @@ func NewDevice(platform Platform, serial, name, state string) Device {
 	}
 }
 
+// DisplayState returns a platform-independent STATE label for devices output.
+// It does not change the raw State used for readiness checks.
+func (d Device) DisplayState() string {
+	state := strings.ToLower(strings.TrimSpace(d.State))
+
+	switch state {
+	case "device", "booted", "running":
+		return "running"
+	case "shutdown", "stopped", "not running":
+		return "stopped"
+	case "offline":
+		return "offline"
+	case "unauthorized":
+		return "unauthorized"
+	default:
+		return "unknown"
+	}
+}
+
 // Usable reports whether the device can run commands right now. Android
 // devices must be authorized and online; iOS simulators may be booted later.
 func (d Device) Usable() bool {

@@ -18,6 +18,17 @@ mobi version                  # print version information
 `mobi devices` marks the selected device with `*`. Set `MOBI_DEVICE=<device-id>`
 to override the saved selection.
 
+`STATE` uses shared labels on Android and iOS:
+
+- `running`: Android adb state `device` / iOS `Booted`; a running emulator or
+  simulator is `running`
+- `stopped`: iOS `Shutdown`
+- `offline`: connected but not ready, such as Android `offline`
+- `unauthorized`: authorization is required, such as Android `unauthorized`
+- `unknown`: any other or missing state
+
+The raw platform state is still preserved internally for readiness checks.
+
 `mobi log` writes app logs to stdout and status messages to stderr. On Android
 it follows the app process across restarts. On iOS Simulator it streams unified
 logging (`os_log`/`Logger` and `NSLog`), but not Swift `print()`/stdout.

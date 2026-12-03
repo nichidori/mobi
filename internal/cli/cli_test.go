@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -150,6 +151,52 @@ func TestDevicesListsAndMarksSelected(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "Pixel 7") || !strings.Contains(stdout, "iPhone 15 Pro") {
 		t.Errorf("stdout = %q, want both device names", stdout)
+	}
+}
+
+func TestDevicesUnifiedStateOutput(t *testing.T) {
+	ctrl := &fakeController{
+		result: mobile.ListResult{
+			Ready: 4,
+			Devices: []mobile.Device{
+				{ID: "and1", Name: "Pixel 7", Platform: mobile.PlatformAndroid, Serial: "emulator-5554", State: "device"},
+				{ID: "ios1", Name: "iPhone 18 Pro", Platform: mobile.PlatformIOS, State: "Booted"},
+				{ID: "ios2", Name: "iPhone 18 Pro", Platform: mobile.PlatformIOS, State: "Shutdown"},
+				{ID: "and2", Name: "Pixel 8", Platform: mobile.PlatformAndroid, State: "offline"},
+			},
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "devices")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("stdout has %d lines, want header + 4 rows: %q", len(lines), stdout)
+	}
+	if !reflect.DeepEqual(strings.Fields(lines[0]), []string{"ID", "PLATFORM", "NAME", "STATE"}) {
+		t.Errorf("header = %q, want unified STATE column", lines[0])
+	}
+
+	wantStates := []string{"running", "running", "stopped", "offline"}
+	for i, want := range wantStates {
+		fields := strings.Fields(lines[i+1])
+		if len(fields) < 4 {
+			t.Fatalf("row = %q, want fields", lines[i+1])
+		}
+		got := fields[len(fields)-1]
+		if got != want {
+			t.Errorf("row %d STATE = %q, want %q; row=%q", i+1, got, want, lines[i+1])
+		}
+	}
+
+	if !strings.Contains(lines[1], "running") || !strings.Contains(lines[2], "running") {
+		t.Errorf("running devices do not have same STATE output: %q", lines)
+	}
+	if strings.Contains(stdout, "Booted") || strings.Contains(stdout, "Shutdown") || strings.Contains(stdout, " STATE=device") || strings.Contains(stdout, "\tdevice") {
+		t.Errorf("stdout contains raw platform state instead of unified label: %q", stdout)
 	}
 }
 
