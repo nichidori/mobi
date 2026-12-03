@@ -34,6 +34,13 @@ type fakeRunner struct {
 	gotStreamCalls [][]string
 }
 
+func (f *fakeRunner) StartDetached(name string, args []string, stdout, stderr io.Writer) error {
+	f.mu.Lock()
+	f.gotCalls = append(f.gotCalls, append([]string{name}, args...))
+	f.mu.Unlock()
+	return nil
+}
+
 func (f *fakeRunner) LookPath(name string) (string, error) {
 	if f.lookPathErr != nil {
 		return "", f.lookPathErr
@@ -78,19 +85,23 @@ func TestListMissingADB(t *testing.T) {
 }
 
 func TestListRunsADBDevices(t *testing.T) {
-	runner := &fakeRunner{
-		stdout: []byte("List of devices attached\nemulator-5554\tdevice model:Pixel_7\n"),
+	runner := &fakeRunner{}
+	runner.runFn = func(name string, args ...string) ([]byte, []byte, error) {
+		if name == "adb" && len(args) >= 1 && args[0] == "devices" {
+			return []byte("List of devices attached\nemulator-5554\tdevice model:Pixel_7\n"), nil, nil
+		}
+		return nil, nil, nil
 	}
 
 	devices, err := New(runner).List(context.Background())
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	if runner.gotName != "adb" {
-		t.Errorf("command = %q, want adb", runner.gotName)
+	if len(runner.gotCalls) == 0 || runner.gotCalls[0][0] != "adb" {
+		t.Fatalf("first command = %v, want adb", runner.gotCalls)
 	}
-	if want := []string{"devices", "-l"}; len(runner.gotCalls) == 0 || !reflect.DeepEqual(runner.gotCalls[0][1:], want) {
-		t.Errorf("args = %v, want %v", runner.gotArgs, want)
+	if want := []string{"devices", "-l"}; !reflect.DeepEqual(runner.gotCalls[0][1:], want) {
+		t.Errorf("args = %v, want %v", runner.gotCalls[0][1:], want)
 	}
 	if len(devices) != 1 || devices[0].Name != "Pixel 7" {
 		t.Fatalf("devices = %+v, want one Pixel 7", devices)
@@ -132,6 +143,66 @@ func TestEnrichEmulatorUsesStableAVDTargetAndID(t *testing.T) {
 	}
 	if got.Serial != "emulator-5554" {
 		t.Fatalf("Serial = %q, want current adb serial", got.Serial)
+	}
+}
+
+func TestStartStoppedEmulator(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		ID:          "and1",
+		Name:        "Pixel_8",
+		Platform:    mobile.PlatformAndroid,
+		Kind:        mobile.KindEmulator,
+		State:       "Shutdown",
+		StartTarget: "avd:Pixel_8",
+		IDSerial:    "avd:Pixel_8",
+	}
+
+	if err := New(runner).Start(context.Background(), device); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	if len(runner.gotCalls) != 1 {
+		t.Fatalf("commands = %v, want one detached emulator command", runner.gotCalls)
+	}
+	want := []string{"/usr/bin/emulator", "-avd", "Pixel_8"}
+	if !reflect.DeepEqual(runner.gotCalls[0], want) {
+		t.Fatalf("command = %v, want %v", runner.gotCalls[0], want)
+	}
+}
+
+func TestStartRejectsRealAndroidHardware(t *testing.T) {
+	device := mobile.Device{Name: "Pixel", Platform: mobile.PlatformAndroid, Kind: mobile.KindDevice, State: "device"}
+	if err := New(&fakeRunner{}).Start(context.Background(), device); err == nil || !strings.Contains(err.Error(), "real Android devices") {
+		t.Fatalf("Start() error = %v, want real hardware error", err)
+	}
+}
+
+func TestStoppedAVDsListedWhenAllDevicesRequested(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(name string, args ...string) ([]byte, []byte, error) {
+		if name == "adb" && len(args) > 0 && args[0] == "devices" {
+			return []byte("List of devices attached\n"), nil, nil
+		}
+		if name == "/usr/bin/emulator" && len(args) == 1 && args[0] == "-list-avds" {
+			return []byte("Pixel_8\nPixel_7\n"), nil, nil
+		}
+		return nil, nil, nil
+	}
+
+	devices, err := New(runner).List(context.Background())
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(devices) != 2 {
+		t.Fatalf("len(devices) = %d, want 2 stopped AVDs: %+v", len(devices), devices)
+	}
+	for _, device := range devices {
+		if device.Kind != mobile.KindEmulator || device.State != "Shutdown" || device.DisplayState() != "stopped" {
+			t.Fatalf("device = %+v, want stopped emulator", device)
+		}
+		if !strings.HasPrefix(device.StartTarget, "avd:") {
+			t.Fatalf("StartTarget = %q, want avd:<name>", device.StartTarget)
+		}
 	}
 }
 

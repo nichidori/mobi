@@ -250,6 +250,39 @@ func isIOSRuntime(runtime string) bool {
 	return strings.Contains(runtime, ".iOS-") || strings.HasSuffix(runtime, ".iOS")
 }
 
+// Start starts a stopped iOS simulator. Physical iOS devices cannot be started.
+func (d *Driver) Start(ctx context.Context, device mobile.Device) error {
+	if isPhysicalIOS(device) {
+		return fmt.Errorf("start is not supported on real iOS devices")
+	}
+	if device.Kind != mobile.KindSimulator && device.Platform != mobile.PlatformIOS {
+		return fmt.Errorf("device %s is not an iOS simulator", device.Name)
+	}
+	if device.State == "Booted" || device.DisplayState() == "running" {
+		return nil
+	}
+	if _, err := d.runner.LookPath("xcrun"); err != nil {
+		return fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
+	}
+
+	serial := firstNonEmpty(device.StartTarget, device.Serial, device.IDSerial)
+	if serial == "" {
+		return fmt.Errorf("device %s has no simulator UDID", device.Name)
+	}
+	if strings.HasPrefix(serial, "avd:") {
+		serial = strings.TrimPrefix(serial, "avd:")
+	}
+
+	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "boot", serial)
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return fmt.Errorf("simctl boot: %s", msg)
+		}
+		return fmt.Errorf("simctl boot: %w", err)
+	}
+	return nil
+}
+
 // Launch starts bundleID on a booted simulator or ready physical iOS device.
 func (d *Driver) Launch(ctx context.Context, device mobile.Device, bundleID string) error {
 	if _, err := d.runner.LookPath("xcrun"); err != nil {

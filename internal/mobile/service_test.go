@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nichidori/mobi/internal/config"
 )
@@ -37,6 +38,10 @@ func (f fakeDriver) Platform() Platform {
 
 func (f fakeDriver) List(context.Context) ([]Device, error) {
 	return f.devices, f.err
+}
+
+func (f fakeDriver) Start(_ context.Context, device Device) error {
+	return nil
 }
 
 func (f fakeDriver) Launch(_ context.Context, device Device, pkg string) error {
@@ -156,6 +161,56 @@ func TestListDevicesSortsPlatformNameStateID(t *testing.T) {
 	}
 	if result.Devices[6].State != "Shutdown" {
 		t.Fatalf("iOS raw State = %q, want Shutdown", result.Devices[6].State)
+	}
+}
+
+func TestStartNoWaitStoppedSimulator(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	service := NewService(
+		config.NewStore(filepath.Join(t.TempDir(), "config.json")),
+		fakeDriver{
+			platform: PlatformIOS,
+			devices: []Device{{
+				ID:          "ios1",
+				Name:        "iPhone 18 Pro",
+				Platform:    PlatformIOS,
+				Kind:        KindSimulator,
+				State:       "Shutdown",
+				StartTarget: "AAAA",
+				IDSerial:    "AAAA",
+			}},
+		},
+	)
+
+	device, err := service.Start(context.Background(), "ios1", false, time.Second)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	if device.ID != "ios1" || device.Kind != KindSimulator {
+		t.Fatalf("Start() device = %+v, want stopped simulator ios1", device)
+	}
+}
+
+func TestStartRejectsRealHardware(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	service := NewService(
+		config.NewStore(filepath.Join(t.TempDir(), "config.json")),
+		fakeDriver{
+			platform: PlatformIOS,
+			devices: []Device{{
+				ID:       "real1",
+				Name:     "My iPhone",
+				Platform: PlatformIOS,
+				Kind:     KindDevice,
+				State:    "Booted",
+			}},
+		},
+	)
+
+	if _, err := service.Start(context.Background(), "real1", false, time.Second); err == nil || !strings.Contains(err.Error(), "real device") {
+		t.Fatalf("Start() error = %v, want real hardware error", err)
 	}
 }
 

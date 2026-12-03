@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -49,6 +51,7 @@ func (d *Driver) List(ctx context.Context) ([]mobile.Device, error) {
 	for i := range devices {
 		devices[i] = d.enrichDevice(ctx, devices[i])
 	}
+	devices = append(devices, d.stoppedAVDs(ctx, devices)...)
 	return devices, nil
 }
 
@@ -84,6 +87,60 @@ func parseDevices(output []byte) []mobile.Device {
 	}
 
 	return devices
+}
+
+func (d *Driver) stoppedAVDs(ctx context.Context, connected []mobile.Device) []mobile.Device {
+	emulatorPath, err := d.findEmulator()
+	if err != nil {
+		return nil
+	}
+
+	stdout, _, err := d.runner.Run(ctx, emulatorPath, "-list-avds")
+	if err != nil {
+		return nil
+	}
+
+	running := make(map[string]bool)
+	for _, device := range connected {
+		if device.Kind != mobile.KindEmulator {
+			continue
+		}
+		name := strings.TrimPrefix(device.StartTarget, "avd:")
+		if name != "" {
+			running[name] = true
+		}
+	}
+
+	var stopped []mobile.Device
+	for _, name := range parseAVDs(stdout) {
+		if name == "" || running[name] {
+			continue
+		}
+		idSerial := "avd:" + name
+		device := mobile.Device{
+			ID:          mobile.NewID(mobile.PlatformAndroid, idSerial),
+			Name:        name,
+			Platform:    mobile.PlatformAndroid,
+			Kind:        mobile.KindEmulator,
+			State:       "Shutdown",
+			StartTarget: idSerial,
+			IDSerial:    idSerial,
+		}
+		stopped = append(stopped, device)
+	}
+	return stopped
+}
+
+func parseAVDs(output []byte) []string {
+	var names []string
+	for _, line := range strings.Split(string(output), "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 func androidKind(serial string) mobile.DeviceKind {
@@ -166,6 +223,60 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// Start starts a stopped Android emulator. Real Android hardware cannot be started.
+func (d *Driver) Start(ctx context.Context, device mobile.Device) error {
+	if device.Kind == mobile.KindDevice {
+		return fmt.Errorf("start is not supported on real Android devices")
+	}
+	if device.Kind != mobile.KindEmulator {
+		return fmt.Errorf("device %s is not an Android emulator", device.Name)
+	}
+	if device.DisplayState() == "running" {
+		return nil
+	}
+
+	target := firstNonEmpty(device.StartTarget, device.IDSerial, device.Serial)
+	if target == "" {
+		return fmt.Errorf("device %s has no Android emulator start target", device.Name)
+	}
+	avdName := strings.TrimPrefix(target, "avd:")
+	if avdName == "" {
+		return fmt.Errorf("device %s has no Android Virtual Device name", device.Name)
+	}
+
+	emulatorPath, err := d.findEmulator()
+	if err != nil {
+		return err
+	}
+	return d.runner.StartDetached(emulatorPath, []string{"-avd", avdName}, io.Discard, io.Discard)
+}
+
+func (d *Driver) findEmulator() (string, error) {
+	if path, err := d.runner.LookPath("emulator"); err == nil {
+		return path, nil
+	}
+
+	roots := []string{os.Getenv("ANDROID_HOME"), os.Getenv("ANDROID_SDK_ROOT")}
+	for _, root := range roots {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		for _, name := range []string{"emulator", "emulator.exe"} {
+			path := filepath.Join(root, "emulator", name)
+			if fileExists(path) {
+				return path, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("emulator not found in PATH or Android SDK emulator directory")
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // Launch starts the launcher activity for pkg on device.

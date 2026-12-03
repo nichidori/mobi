@@ -13,11 +13,20 @@ mobi launch <packageName>     # launch an app (Android package or iOS bundle ID)
 mobi log <packageName>        # stream app logs until interrupted
 mobi uninstall <packageName>  # uninstall an app
 mobi reset <packageName>      # clear app data and reset permissions
+mobi start [deviceId]         # start an Android emulator or iOS simulator
 mobi version                  # print version information
 ```
 
 `mobi devices` marks the selected device with `*`. Set `MOBI_DEVICE=<device-id>`
 to override the saved selection.
+
+`mobi start [deviceId]` starts only an Android emulator or iOS simulator; it
+does not launch an app. If `deviceId` is omitted, the selected device is used.
+It resolves generated IDs, names, UDIDs, and Android AVD names; use
+`mobi devices -a` to see stopped emulators/simulators. Defaults to `--wait`
+with `--timeout=2m`; `--no-wait` returns after the start request. Real hardware
+and physical iOS devices are not startable. `mobi launch` still does not
+auto-start a device.
 
 Only running devices are listed by default. Use `mobi devices -a` (or
 `mobi devices --all`) to include non-running devices. Devices are sorted by

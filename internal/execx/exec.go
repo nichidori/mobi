@@ -12,6 +12,7 @@ import (
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
 	RunStream(ctx context.Context, name string, args []string, stdout, stderr io.Writer) error
+	StartDetached(name string, args []string, stdout, stderr io.Writer) error
 	LookPath(name string) (string, error)
 }
 
@@ -37,6 +38,14 @@ func (OS) RunStream(ctx context.Context, name string, args []string, stdout, std
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	return cmd.Run()
+}
+
+// StartDetached starts name and returns without waiting for it to exit.
+func (OS) StartDetached(name string, args []string, stdout, stderr io.Writer) error {
+	cmd := exec.Command(name, args...)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	return cmd.Start()
 }
 
 // LookPath searches for an executable in PATH.

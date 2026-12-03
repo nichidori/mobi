@@ -10,6 +10,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nichidori/mobi/internal/config"
 )
@@ -119,6 +120,7 @@ func (d Device) Usable() bool {
 type Driver interface {
 	Platform() Platform
 	List(ctx context.Context) ([]Device, error)
+	Start(ctx context.Context, device Device) error
 	Launch(ctx context.Context, device Device, pkg string) error
 	Uninstall(ctx context.Context, device Device, pkg string) error
 	Reset(ctx context.Context, device Device, pkg string) (ResetReport, error)
@@ -257,6 +259,139 @@ func (s *Service) SelectedDevice(ctx context.Context) (Device, error) {
 		message += " (" + warnings + ")"
 	}
 	return Device{}, fmt.Errorf("%s; run \"mobi devices\" to see available devices", message)
+}
+
+// Start starts a stopped emulator or simulator. It never launches an app.
+func (s *Service) Start(ctx context.Context, id string, wait bool, timeout time.Duration) (Device, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		var err error
+		id, err = s.SelectedID()
+		if err != nil {
+			return Device{}, fmt.Errorf("read selected device: %w", err)
+		}
+		id = strings.TrimSpace(id)
+	}
+	if id == "" {
+		return Device{}, fmt.Errorf("no device selected; run \"mobi devices -a\" and \"mobi set device <id>\" or pass a device ID")
+	}
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+
+	result := s.ListDevices(ctx)
+	device, driver, ok := s.findStartDevice(result.Devices, id)
+	if !ok {
+		message := fmt.Sprintf("device %q not found", id)
+		if warnings := formatWarnings(result.Warnings); warnings != "" {
+			message += " (" + warnings + ")"
+		}
+		return Device{}, fmt.Errorf("%s; run \"mobi devices -a\" to see available devices", message)
+	}
+	if device.Kind == KindDevice {
+		return Device{}, fmt.Errorf("start is not supported on real device %s", device.Name)
+	}
+	if device.Usable() && device.DisplayState() == "running" {
+		return device, nil
+	}
+
+	if err := driver.Start(ctx, device); err != nil {
+		return Device{}, err
+	}
+	if !wait {
+		return device, nil
+	}
+
+	ready, err := s.waitForStarted(ctx, id, device, timeout)
+	if err != nil {
+		return Device{}, err
+	}
+	return ready, nil
+}
+
+func (s *Service) findStartDevice(devices []Device, id string) (Device, Driver, bool) {
+	for _, device := range devices {
+		if !deviceMatchesStartTarget(device, id) {
+			continue
+		}
+		if driver := s.driverFor(device.Platform); driver != nil {
+			return device, driver, true
+		}
+		return Device{}, nil, false
+	}
+	return Device{}, nil, false
+}
+
+func deviceMatchesStartTarget(device Device, id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	for _, value := range []string{device.ID, device.Name, device.Serial, device.StartTarget, device.IDSerial} {
+		if value != "" && strings.EqualFold(value, id) {
+			return true
+		}
+	}
+	// Accept AVD names with or without the synthetic avd: prefix.
+	if device.Kind == KindEmulator {
+		trimmed := strings.TrimPrefix(id, "avd:")
+		return strings.EqualFold(strings.TrimPrefix(device.StartTarget, "avd:"), trimmed) ||
+			strings.EqualFold(strings.TrimPrefix(device.IDSerial, "avd:"), trimmed)
+	}
+	return false
+}
+
+func (s *Service) waitForStarted(ctx context.Context, id string, original Device, timeout time.Duration) (Device, error) {
+	deadline := time.Now().Add(timeout)
+	interval := 100 * time.Millisecond
+	target := original.ID
+	if target == "" {
+		target = id
+	}
+
+	for {
+		result := s.ListDevices(ctx)
+		for _, device := range result.Devices {
+			if !deviceMatchesStartTarget(device, target) && !deviceMatchesStartTarget(device, id) && !sameDeviceIdentity(device, original) {
+				continue
+			}
+			if device.Usable() && device.DisplayState() == "running" {
+				return device, nil
+			}
+		}
+
+		if err := ctx.Err(); err != nil {
+			return Device{}, err
+		}
+		if !time.Now().Before(deadline) {
+			return Device{}, fmt.Errorf("timed out after %s waiting for %s to start", timeout, original.Name)
+		}
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Device{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func sameDeviceIdentity(a, b Device) bool {
+	if a.Platform != b.Platform || a.Kind != b.Kind {
+		return false
+	}
+	for _, left := range []string{a.ID, a.Serial, a.StartTarget, a.IDSerial} {
+		if left == "" {
+			continue
+		}
+		for _, right := range []string{b.ID, b.Serial, b.StartTarget, b.IDSerial} {
+			if right != "" && left == right {
+				return true
+			}
+		}
+	}
+	return a.Name == b.Name
 }
 
 // Launch starts pkg on the selected device and returns the device it used.

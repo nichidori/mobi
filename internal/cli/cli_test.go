@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nichidori/mobi/internal/mobile"
 )
@@ -20,6 +21,12 @@ type fakeController struct {
 	selectDevice mobile.Device
 	selectErr    error
 	gotSelectID  string
+
+	startDevice mobile.Device
+	startErr    error
+	gotStartID  string
+	gotWait     bool
+	gotTimeout  time.Duration
 
 	launchDevice mobile.Device
 	launchErr    error
@@ -51,6 +58,13 @@ func (f *fakeController) SelectedID() (string, error) {
 func (f *fakeController) SelectDevice(_ context.Context, id string) (mobile.Device, error) {
 	f.gotSelectID = id
 	return f.selectDevice, f.selectErr
+}
+
+func (f *fakeController) Start(_ context.Context, id string, wait bool, timeout time.Duration) (mobile.Device, error) {
+	f.gotStartID = id
+	f.gotWait = wait
+	f.gotTimeout = timeout
+	return f.startDevice, f.startErr
 }
 
 func (f *fakeController) Launch(_ context.Context, pkg string) (mobile.Device, error) {
@@ -415,6 +429,67 @@ func TestSetHelp(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "mobi set device") {
 		t.Errorf("stdout = %q, want usage", stdout)
+	}
+}
+
+func TestStartDefaultsAndFlags(t *testing.T) {
+	ctrl := &fakeController{
+		startDevice: mobile.Device{ID: "ios1", Name: "iPhone 18 Pro", Kind: mobile.KindSimulator},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "start", "ios1")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if ctrl.gotStartID != "ios1" {
+		t.Fatalf("Start() id = %q, want ios1", ctrl.gotStartID)
+	}
+	if !ctrl.gotWait {
+		t.Fatalf("wait = false, want default true")
+	}
+	if ctrl.gotTimeout != 2*time.Minute {
+		t.Fatalf("timeout = %s, want 2m", ctrl.gotTimeout)
+	}
+	if !strings.Contains(stdout, "Started iPhone 18 Pro (ios1)") {
+		t.Fatalf("stdout = %q, want started message", stdout)
+	}
+
+	code, _, stderr = runCLI(t, ctrl, "start", "ios1", "--no-wait", "--timeout=30s")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if ctrl.gotWait {
+		t.Fatalf("wait = true, want --no-wait")
+	}
+	if ctrl.gotTimeout != 30*time.Second {
+		t.Fatalf("timeout = %s, want 30s", ctrl.gotTimeout)
+	}
+}
+
+func TestStartError(t *testing.T) {
+	ctrl := &fakeController{startErr: errors.New("not a simulator")}
+
+	code, _, stderr := runCLI(t, ctrl, "start", "and1")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "not a simulator") {
+		t.Fatalf("stderr = %q, want error", stderr)
+	}
+}
+
+func TestStartUsage(t *testing.T) {
+	code, _, stderr := runCLI(t, &fakeController{}, "start", "a", "b")
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "mobi start") {
+		t.Fatalf("stderr = %q, want usage", stderr)
+	}
+
+	code, _, stderr = runCLI(t, &fakeController{}, "start", "--timeout=0s")
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2 for invalid timeout", code)
 	}
 }
 

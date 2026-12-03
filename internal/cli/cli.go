@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/nichidori/mobi/internal/config"
 	"github.com/nichidori/mobi/internal/execx"
@@ -29,6 +30,7 @@ Commands:
   log         Stream app logs
   reset       Clear app data and permissions
   set         Select a device for subsequent commands
+  start       Start an emulator or simulator
   uninstall   Uninstall an app by package name
   version     Print version information
   help        Print this help text
@@ -45,6 +47,14 @@ listed by default; use -a or --all to include non-running devices. The selected
 device is marked with *. TYPE is device, emulator, or simulator. STATE uses
 shared labels across platforms: running, stopped, offline, unauthorized, or
 unknown. Sort order is platform, name, state, then ID.
+`
+
+const startUsage = `Usage:
+  mobi start [deviceId] [--wait|--no-wait] [--timeout=2m]
+
+Start an Android emulator or iOS simulator. Does not launch an app. If
+deviceId is omitted, the selected device is used. Real hardware is not
+startable. Defaults to --wait and --timeout=2m.
 `
 
 const setUsage = `Usage:
@@ -85,6 +95,7 @@ type controller interface {
 	ListDevices(ctx context.Context) mobile.ListResult
 	SelectedID() (string, error)
 	SelectDevice(ctx context.Context, id string) (mobile.Device, error)
+	Start(ctx context.Context, id string, wait bool, timeout time.Duration) (mobile.Device, error)
 	Launch(ctx context.Context, pkg string) (mobile.Device, error)
 	Uninstall(ctx context.Context, pkg string) (mobile.Device, error)
 	Reset(ctx context.Context, pkg string) (mobile.Device, mobile.ResetReport, error)
@@ -133,6 +144,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 		return cmdReset(ctx, args[1:], stdout, stderr, ctrl)
 	case "set":
 		return cmdSet(ctx, args[1:], stdout, stderr, ctrl)
+	case "start":
+		return cmdStart(ctx, args[1:], stdout, stderr, ctrl)
 	case "uninstall":
 		return cmdUninstall(ctx, args[1:], stdout, stderr, ctrl)
 	default:
@@ -209,6 +222,53 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 		return 1
 	}
 
+	return 0
+}
+
+func cmdStart(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	flags := flag.NewFlagSet("mobi start", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, startUsage) }
+
+	wait := flags.Bool("wait", true, "wait until the device is running")
+	noWait := flags.Bool("no-wait", false, "return after starting without waiting for readiness")
+	timeout := flags.Duration("timeout", 2*time.Minute, "maximum time to wait for readiness")
+
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	var deviceID string
+	if flags.NArg() > 0 {
+		deviceID = flags.Arg(0)
+		if err := flags.Parse(flags.Args()[1:]); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "mobi start: unexpected argument %q\n\n", flags.Arg(0))
+		fmt.Fprint(stderr, startUsage)
+		return 2
+	}
+	if *timeout <= 0 {
+		fmt.Fprintln(stderr, "mobi start: timeout must be greater than zero")
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, startUsage)
+		return 2
+	}
+
+	device, err := ctrl.Start(ctx, deviceID, *wait && !*noWait, *timeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "mobi: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Started %s (%s)\n", device.Name, device.ID)
 	return 0
 }
 

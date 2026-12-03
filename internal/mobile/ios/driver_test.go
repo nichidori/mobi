@@ -86,6 +86,13 @@ type fakeRunner struct {
 	gotStreamCalls [][]string
 }
 
+func (f *fakeRunner) StartDetached(name string, args []string, stdout, stderr io.Writer) error {
+	f.mu.Lock()
+	f.gotCalls = append(f.gotCalls, append([]string{name}, args...))
+	f.mu.Unlock()
+	return nil
+}
+
 func (f *fakeRunner) LookPath(name string) (string, error) {
 	if f.lookPathErr != nil {
 		return "", f.lookPathErr
@@ -206,6 +213,40 @@ func TestParseDevicectlDevicesPhysicalIOS(t *testing.T) {
 	}
 	if !device.Usable() {
 		t.Fatalf("Usable() = false, want ready physical iOS true")
+	}
+}
+
+func TestStartStoppedSimulator(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		ID:          "ios1",
+		Name:        "iPhone 18 Pro",
+		Platform:    mobile.PlatformIOS,
+		Kind:        mobile.KindSimulator,
+		State:       "Shutdown",
+		Serial:      "AAAA",
+		StartTarget: "AAAA",
+	}
+
+	if err := New(runner).Start(context.Background(), device); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	want := []string{"xcrun", "simctl", "boot", "AAAA"}
+	if len(runner.gotCalls) != 1 || !reflect.DeepEqual(runner.gotCalls[0], want) {
+		t.Fatalf("command = %v, want %v", runner.gotCalls, want)
+	}
+}
+
+func TestStartRejectsPhysicalIOS(t *testing.T) {
+	device := mobile.Device{
+		Name:     "My iPhone",
+		Platform: mobile.PlatformIOS,
+		Kind:     mobile.KindDevice,
+		State:    "Booted",
+		Serial:   "00008110-001A2B3C4D5E801E",
+	}
+	if err := New(&fakeRunner{}).Start(context.Background(), device); err == nil || !strings.Contains(err.Error(), "real iOS devices") {
+		t.Fatalf("Start() error = %v, want real iOS error", err)
 	}
 }
 
