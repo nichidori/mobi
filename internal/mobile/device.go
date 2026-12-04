@@ -4,7 +4,7 @@ package mobile
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base32"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -53,8 +53,7 @@ type Device struct {
 // NewID returns a stable, short ID for a platform device serial.
 func NewID(platform Platform, serial string) string {
 	sum := sha256.Sum256([]byte(string(platform) + "\x00" + serial))
-	encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:3])
-	return strings.ToLower(encoded[:4])
+	return hex.EncodeToString(sum[:2])
 }
 
 // NewDevice builds a Device and falls back to the serial when no name exists.

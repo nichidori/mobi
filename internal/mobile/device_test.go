@@ -11,7 +11,7 @@ func TestNewID(t *testing.T) {
 		t.Fatalf("len(NewID()) = %d, want 4", len(id))
 	}
 	for _, char := range id {
-		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz234567", char) {
+		if !strings.ContainsRune("0123456789abcdef", char) {
 			t.Fatalf("NewID() = %q, contains invalid character %q", id, char)
 		}
 	}
