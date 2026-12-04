@@ -279,6 +279,28 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// Stop shuts down a running Android emulator. Real Android hardware cannot be stopped.
+func (d *Driver) Stop(ctx context.Context, device mobile.Device) error {
+	if device.Kind == mobile.KindDevice {
+		return fmt.Errorf("stop is not supported on real Android devices")
+	}
+	if device.Kind != mobile.KindEmulator {
+		return fmt.Errorf("device %s is not an Android emulator", device.Name)
+	}
+	if device.State != "device" {
+		return nil
+	}
+	if _, err := d.runner.LookPath("adb"); err != nil {
+		return fmt.Errorf("adb not found in PATH: install Android platform-tools")
+	}
+
+	stdout, stderr, err := d.runner.Run(ctx, "adb", "-s", device.Serial, "emu", "kill")
+	if err != nil {
+		return commandError("adb emu kill", stdout, stderr, err)
+	}
+	return nil
+}
+
 // Launch starts the launcher activity for pkg on device.
 func (d *Driver) Launch(ctx context.Context, device mobile.Device, pkg string) error {
 	if device.State != "device" {

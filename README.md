@@ -10,6 +10,7 @@ mobi device list              # list running devices and simulators
 mobi device list -a           # list all devices, including non-running
 mobi device set <deviceId>    # select a device for subsequent commands
 mobi device start [deviceId]  # start an Android emulator or iOS simulator
+mobi device stop [deviceId]   # stop an Android emulator or iOS simulator
 mobi app launch <packageName> # launch an app (Android package or iOS bundle ID)
 mobi app log <packageName>    # stream app logs until interrupted
 mobi app uninstall <packageName> # uninstall an app
@@ -22,6 +23,12 @@ to override the saved selection.
 
 Aliases: `mobi d` = `mobi device`, `mobi a` = `mobi app`. `mobi d` or
 `mobi device` with no subcommand is the same as `mobi device list`.
+
+`mobi device stop [deviceId]` (also `mobi d stop`) shuts down an Android
+emulator with `adb -s <serial> emu kill` or an iOS simulator with
+`xcrun simctl shutdown <udid>`. It does not stop real hardware, erase/reset a
+simulator, uninstall apps, or launch apps. Defaults to `--wait`; use `--no-wait`
+or `--timeout=2m`.
 
 `mobi device start [deviceId]` starts only an Android emulator or iOS simulator; it
 does not launch an app. If `deviceId` is omitted, the selected device is used.

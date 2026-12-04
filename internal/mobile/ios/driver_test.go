@@ -237,6 +237,39 @@ func TestStartStoppedSimulator(t *testing.T) {
 	}
 }
 
+func TestStopRunningSimulator(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		ID:       "c3d4",
+		Name:     "iPhone 18 Pro",
+		Platform: mobile.PlatformIOS,
+		Kind:     mobile.KindSimulator,
+		Serial:   "AAAA",
+		State:    "Booted",
+	}
+
+	if err := New(runner).Stop(context.Background(), device); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+	want := []string{"xcrun", "simctl", "shutdown", "AAAA"}
+	if len(runner.gotCalls) != 1 || !reflect.DeepEqual(runner.gotCalls[0], want) {
+		t.Fatalf("command = %v, want %v", runner.gotCalls, want)
+	}
+}
+
+func TestStopRejectsPhysicalIOS(t *testing.T) {
+	device := mobile.Device{
+		Name:     "My iPhone",
+		Platform: mobile.PlatformIOS,
+		Kind:     mobile.KindDevice,
+		State:    "Booted",
+		Serial:   "00008110-001A2B3C4D5E801E",
+	}
+	if err := New(&fakeRunner{}).Stop(context.Background(), device); err == nil || !strings.Contains(err.Error(), "real iOS devices") {
+		t.Fatalf("Stop() error = %v, want real iOS error", err)
+	}
+}
+
 func TestStartRejectsPhysicalIOS(t *testing.T) {
 	device := mobile.Device{
 		Name:     "My iPhone",

@@ -28,6 +28,12 @@ type fakeController struct {
 	gotWait     bool
 	gotTimeout  time.Duration
 
+	stopDevice     mobile.Device
+	stopErr        error
+	gotStopID      string
+	gotStopWait    bool
+	gotStopTimeout time.Duration
+
 	launchDevice mobile.Device
 	launchErr    error
 	gotLaunchPkg string
@@ -65,6 +71,13 @@ func (f *fakeController) Start(_ context.Context, id string, wait bool, timeout 
 	f.gotWait = wait
 	f.gotTimeout = timeout
 	return f.startDevice, f.startErr
+}
+
+func (f *fakeController) Stop(_ context.Context, id string, wait bool, timeout time.Duration) (mobile.Device, error) {
+	f.gotStopID = id
+	f.gotStopWait = wait
+	f.gotStopTimeout = timeout
+	return f.stopDevice, f.stopErr
 }
 
 func (f *fakeController) Launch(_ context.Context, pkg string) (mobile.Device, error) {
@@ -564,6 +577,43 @@ func TestStartUsage(t *testing.T) {
 	code, _, stderr = runCLI(t, &fakeController{}, "device", "start", "--timeout=0s")
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2 for invalid timeout", code)
+	}
+}
+
+func TestStopDefaultsAndFlags(t *testing.T) {
+	ctrl := &fakeController{
+		stopDevice: mobile.Device{ID: "c3d4", Name: "iPhone 18 Pro", Kind: mobile.KindSimulator},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "device", "stop", "c3d4")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if ctrl.gotStopID != "c3d4" || !ctrl.gotStopWait || ctrl.gotStopTimeout != 2*time.Minute {
+		t.Fatalf("Stop args id=%q wait=%v timeout=%s", ctrl.gotStopID, ctrl.gotStopWait, ctrl.gotStopTimeout)
+	}
+	if !strings.Contains(stdout, "Stopped iPhone 18 Pro (c3d4)") {
+		t.Fatalf("stdout = %q, want stopped message", stdout)
+	}
+
+	code, _, stderr = runCLI(t, ctrl, "d", "stop", "c3d4", "--no-wait", "--timeout=30s")
+	if code != 0 {
+		t.Fatalf("alias exit code = %d, stderr=%q", code, stderr)
+	}
+	if ctrl.gotStopWait || ctrl.gotStopTimeout != 30*time.Second {
+		t.Fatalf("alias Stop wait=%v timeout=%s", ctrl.gotStopWait, ctrl.gotStopTimeout)
+	}
+}
+
+func TestStopErrorAndUsage(t *testing.T) {
+	code, _, stderr := runCLI(t, &fakeController{stopErr: errors.New("not stoppable")}, "device", "stop", "c3d4")
+	if code != 1 || !strings.Contains(stderr, "not stoppable") {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
+	}
+
+	code, _, stderr = runCLI(t, &fakeController{}, "device", "stop", "a", "b")
+	if code != 2 || !strings.Contains(stderr, "mobi device stop") {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
 	}
 }
 

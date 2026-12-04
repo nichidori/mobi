@@ -44,6 +44,10 @@ func (f fakeDriver) Start(_ context.Context, device Device) error {
 	return nil
 }
 
+func (f fakeDriver) Stop(_ context.Context, device Device) error {
+	return nil
+}
+
 func (f fakeDriver) Launch(_ context.Context, device Device, pkg string) error {
 	if f.launchFunc != nil {
 		return f.launchFunc(device, pkg)
@@ -211,6 +215,77 @@ func TestStartRejectsRealHardware(t *testing.T) {
 
 	if _, err := service.Start(context.Background(), "real1", false, time.Second); err == nil || !strings.Contains(err.Error(), "real device") {
 		t.Fatalf("Start() error = %v, want real hardware error", err)
+	}
+}
+
+func TestStopNoWaitRunningEmulator(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	service := NewService(
+		config.NewStore(filepath.Join(t.TempDir(), "config.json")),
+		fakeDriver{
+			platform: PlatformAndroid,
+			devices: []Device{{
+				ID:       "a1b2",
+				Name:     "Pixel_8",
+				Platform: PlatformAndroid,
+				Kind:     KindEmulator,
+				Serial:   "emulator-5554",
+				State:    "device",
+			}},
+		},
+	)
+
+	device, err := service.Stop(context.Background(), "a1b2", false, time.Second)
+	if err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+	if device.ID != "a1b2" || device.Kind != KindEmulator {
+		t.Fatalf("Stop() device = %+v", device)
+	}
+}
+
+func TestStopNoOpAlreadyStopped(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	service := NewService(
+		config.NewStore(filepath.Join(t.TempDir(), "config.json")),
+		fakeDriver{
+			platform: PlatformIOS,
+			devices: []Device{{
+				ID:       "c3d4",
+				Name:     "iPhone 18 Pro",
+				Platform: PlatformIOS,
+				Kind:     KindSimulator,
+				State:    "Shutdown",
+			}},
+		},
+	)
+
+	if _, err := service.Stop(context.Background(), "c3d4", true, time.Second); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+}
+
+func TestStopRejectsRealHardware(t *testing.T) {
+	t.Setenv("MOBI_DEVICE", "")
+
+	service := NewService(
+		config.NewStore(filepath.Join(t.TempDir(), "config.json")),
+		fakeDriver{
+			platform: PlatformIOS,
+			devices: []Device{{
+				ID:       "e5f6",
+				Name:     "My iPhone",
+				Platform: PlatformIOS,
+				Kind:     KindDevice,
+				State:    "Booted",
+			}},
+		},
+	)
+
+	if _, err := service.Stop(context.Background(), "e5f6", false, time.Second); err == nil || !strings.Contains(err.Error(), "real device") {
+		t.Fatalf("Stop() error = %v, want real hardware error", err)
 	}
 }
 

@@ -120,6 +120,7 @@ type Driver interface {
 	Platform() Platform
 	List(ctx context.Context) ([]Device, error)
 	Start(ctx context.Context, device Device) error
+	Stop(ctx context.Context, device Device) error
 	Launch(ctx context.Context, device Device, pkg string) error
 	Uninstall(ctx context.Context, device Device, pkg string) error
 	Reset(ctx context.Context, device Device, pkg string) (ResetReport, error)
@@ -306,6 +307,104 @@ func (s *Service) Start(ctx context.Context, id string, wait bool, timeout time.
 		return Device{}, err
 	}
 	return ready, nil
+}
+
+// Stop stops a running emulator or simulator. It never stops real hardware.
+func (s *Service) Stop(ctx context.Context, id string, wait bool, timeout time.Duration) (Device, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		var err error
+		id, err = s.SelectedID()
+		if err != nil {
+			return Device{}, fmt.Errorf("read selected device: %w", err)
+		}
+		id = strings.TrimSpace(id)
+	}
+	if id == "" {
+		return Device{}, fmt.Errorf("no device selected; run \"mobi device list -a\" and \"mobi device set <id>\" or pass a device ID")
+	}
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+
+	result := s.ListDevices(ctx)
+	device, driver, ok := s.findStartDevice(result.Devices, id)
+	if !ok {
+		message := fmt.Sprintf("device %q not found", id)
+		if warnings := formatWarnings(result.Warnings); warnings != "" {
+			message += " (" + warnings + ")"
+		}
+		return Device{}, fmt.Errorf("%s; run \"mobi device list -a\" to see available devices", message)
+	}
+	if device.Kind == KindDevice {
+		return Device{}, fmt.Errorf("stop is not supported on real device %s", device.Name)
+	}
+	if !deviceRunning(device) {
+		return device, nil
+	}
+
+	if err := driver.Stop(ctx, device); err != nil {
+		return Device{}, err
+	}
+	if !wait {
+		return device, nil
+	}
+
+	stopped, err := s.waitForStopped(ctx, id, device, timeout)
+	if err != nil {
+		return Device{}, err
+	}
+	return stopped, nil
+}
+
+func deviceRunning(device Device) bool {
+	return device.Usable() && device.DisplayState() == "running"
+}
+
+func (s *Service) waitForStopped(ctx context.Context, id string, original Device, timeout time.Duration) (Device, error) {
+	deadline := time.Now().Add(timeout)
+	interval := 100 * time.Millisecond
+	target := original.ID
+	if target == "" {
+		target = id
+	}
+
+	for {
+		result := s.ListDevices(ctx)
+		matched := false
+		for _, device := range result.Devices {
+			if !deviceMatchesStartTarget(device, target) && !deviceMatchesStartTarget(device, id) && !sameDeviceIdentity(device, original) {
+				continue
+			}
+			matched = true
+			if !deviceRunning(device) {
+				return device, nil
+			}
+		}
+		if !matched {
+			return stoppedCopy(original), nil
+		}
+
+		if err := ctx.Err(); err != nil {
+			return Device{}, err
+		}
+		if !time.Now().Before(deadline) {
+			return Device{}, fmt.Errorf("timed out after %s waiting for %s to stop", timeout, original.Name)
+		}
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Device{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func stoppedCopy(device Device) Device {
+	device.State = "Shutdown"
+	return device
 }
 
 func (s *Service) findStartDevice(devices []Device, id string) (Device, Driver, bool) {

@@ -170,6 +170,33 @@ func TestStartStoppedEmulator(t *testing.T) {
 	}
 }
 
+func TestStopRunningEmulator(t *testing.T) {
+	runner := &fakeRunner{}
+	device := mobile.Device{
+		ID:       "a1b2",
+		Name:     "Pixel_8",
+		Platform: mobile.PlatformAndroid,
+		Kind:     mobile.KindEmulator,
+		Serial:   "emulator-5554",
+		State:    "device",
+	}
+
+	if err := New(runner).Stop(context.Background(), device); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+	want := []string{"adb", "-s", "emulator-5554", "emu", "kill"}
+	if len(runner.gotCalls) != 1 || !reflect.DeepEqual(runner.gotCalls[0], want) {
+		t.Fatalf("command = %v, want %v", runner.gotCalls, want)
+	}
+}
+
+func TestStopRejectsRealAndroidHardware(t *testing.T) {
+	device := mobile.Device{Name: "Pixel", Platform: mobile.PlatformAndroid, Kind: mobile.KindDevice, State: "device"}
+	if err := New(&fakeRunner{}).Stop(context.Background(), device); err == nil || !strings.Contains(err.Error(), "real Android devices") {
+		t.Fatalf("Stop() error = %v, want real hardware error", err)
+	}
+}
+
 func TestStartRejectsRealAndroidHardware(t *testing.T) {
 	device := mobile.Device{Name: "Pixel", Platform: mobile.PlatformAndroid, Kind: mobile.KindDevice, State: "device"}
 	if err := New(&fakeRunner{}).Start(context.Background(), device); err == nil || !strings.Contains(err.Error(), "real Android devices") {

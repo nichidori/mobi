@@ -26,7 +26,7 @@ Usage:
 
 Commands:
   app (a)     App operations: launch, log, reset, uninstall
-  device (d)  Device operations: list, set, start; no subcommand lists
+  device (d)  Device operations: list, set, start, stop; no subcommand lists
   version     Print version information
   help        Print this help text
 
@@ -56,6 +56,7 @@ const deviceUsage = `Usage:
   mobi device [list] [-a]                  # also mobi d; no subcommand lists
   mobi device set <deviceId>               # also mobi d set
   mobi device start [deviceId] [--wait|--no-wait] [--timeout=2m]
+  mobi device stop [deviceId] [--wait|--no-wait] [--timeout=2m]
 
 Device operations.
 `
@@ -67,6 +68,14 @@ const appUsage = `Usage:
   mobi app uninstall <packageName>         # also mobi a uninstall
 
 App operations.
+`
+
+const stopUsage = `Usage:
+  mobi device stop [deviceId] [--wait|--no-wait] [--timeout=2m]
+
+Stop an Android emulator or iOS simulator. Does not reset or uninstall an app.
+If deviceId is omitted, the selected device is used. Real hardware is not
+stoppable. Defaults to --wait and --timeout=2m.
 `
 
 const setUsage = `Usage:
@@ -108,6 +117,7 @@ type controller interface {
 	SelectedID() (string, error)
 	SelectDevice(ctx context.Context, id string) (mobile.Device, error)
 	Start(ctx context.Context, id string, wait bool, timeout time.Duration) (mobile.Device, error)
+	Stop(ctx context.Context, id string, wait bool, timeout time.Duration) (mobile.Device, error)
 	Launch(ctx context.Context, pkg string) (mobile.Device, error)
 	Uninstall(ctx context.Context, pkg string) (mobile.Device, error)
 	Reset(ctx context.Context, pkg string) (mobile.Device, mobile.ResetReport, error)
@@ -174,6 +184,8 @@ func cmdDevice(ctx context.Context, args []string, stdout, stderr io.Writer, ctr
 		return cmdSetDevice(ctx, args[1:], stdout, stderr, ctrl)
 	case "start":
 		return cmdStart(ctx, args[1:], stdout, stderr, ctrl)
+	case "stop":
+		return cmdStop(ctx, args[1:], stdout, stderr, ctrl)
 	default:
 		fmt.Fprintf(stderr, "mobi device: unknown subcommand %q\n\n", args[0])
 		fmt.Fprint(stderr, deviceUsage)
@@ -322,6 +334,53 @@ func cmdStart(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl
 	}
 
 	fmt.Fprintf(stdout, "Started %s (%s)\n", device.Name, device.ID)
+	return 0
+}
+
+func cmdStop(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
+	flags := flag.NewFlagSet("mobi device stop", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, stopUsage) }
+
+	wait := flags.Bool("wait", true, "wait until the device is stopped")
+	noWait := flags.Bool("no-wait", false, "return after the stop request without waiting")
+	timeout := flags.Duration("timeout", 2*time.Minute, "maximum time to wait for shutdown")
+
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	var deviceID string
+	if flags.NArg() > 0 {
+		deviceID = flags.Arg(0)
+		if err := flags.Parse(flags.Args()[1:]); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "mobi device stop: unexpected argument %q\n\n", flags.Arg(0))
+		fmt.Fprint(stderr, stopUsage)
+		return 2
+	}
+	if *timeout <= 0 {
+		fmt.Fprintln(stderr, "mobi device stop: timeout must be greater than zero")
+		fmt.Fprintln(stderr)
+		fmt.Fprint(stderr, stopUsage)
+		return 2
+	}
+
+	device, err := ctrl.Stop(ctx, deviceID, *wait && !*noWait, *timeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "mobi: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Stopped %s (%s)\n", device.Name, device.ID)
 	return 0
 }
 

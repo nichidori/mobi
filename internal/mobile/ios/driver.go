@@ -283,6 +283,35 @@ func (d *Driver) Start(ctx context.Context, device mobile.Device) error {
 	return nil
 }
 
+// Stop shuts down a running iOS simulator. Physical iOS devices cannot be stopped.
+func (d *Driver) Stop(ctx context.Context, device mobile.Device) error {
+	if isPhysicalIOS(device) {
+		return fmt.Errorf("stop is not supported on real iOS devices")
+	}
+	if device.Kind != mobile.KindSimulator {
+		return fmt.Errorf("device %s is not an iOS simulator", device.Name)
+	}
+	if device.State != "Booted" && device.DisplayState() != "running" {
+		return nil
+	}
+	if _, err := d.runner.LookPath("xcrun"); err != nil {
+		return fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
+	}
+
+	serial := firstNonEmpty(device.Serial, device.StartTarget, device.IDSerial)
+	if serial == "" {
+		return fmt.Errorf("device %s has no simulator UDID", device.Name)
+	}
+	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "shutdown", serial)
+	if err != nil {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return fmt.Errorf("simctl shutdown: %s", msg)
+		}
+		return fmt.Errorf("simctl shutdown: %w", err)
+	}
+	return nil
+}
+
 // Launch starts bundleID on a booted simulator or ready physical iOS device.
 func (d *Driver) Launch(ctx context.Context, device mobile.Device, bundleID string) error {
 	if _, err := d.runner.LookPath("xcrun"); err != nil {
