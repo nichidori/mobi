@@ -342,6 +342,81 @@ func TestDevicesHelp(t *testing.T) {
 	}
 }
 
+func TestDeviceAliasAndDefaultList(t *testing.T) {
+	ctrl := &fakeController{
+		result: mobile.ListResult{
+			Ready:   1,
+			Devices: []mobile.Device{{ID: "a1b2", Name: "Pixel 7", Platform: mobile.PlatformAndroid, Kind: mobile.KindDevice, State: "device"}},
+		},
+	}
+
+	canonicalCode, canonical, canonicalErr := runCLI(t, ctrl, "device", "list")
+	if canonicalCode != 0 {
+		t.Fatalf("canonical exit code = %d, stderr=%q", canonicalCode, canonicalErr)
+	}
+
+	for _, args := range [][]string{{"device"}, {"d"}, {"d", "list"}} {
+		code, stdout, stderr := runCLI(t, ctrl, args...)
+		if code != 0 {
+			t.Fatalf("%v exit code = %d, stderr=%q", args, code, stderr)
+		}
+		if stdout != canonical {
+			t.Fatalf("%v output = %q, want %q", args, stdout, canonical)
+		}
+	}
+}
+
+func TestDeviceAliasDoesNotConfuseAppDomain(t *testing.T) {
+	ctrl := &fakeController{
+		result: mobile.ListResult{
+			Ready:   1,
+			Devices: []mobile.Device{{ID: "a1b2", Name: "Pixel 7", Platform: mobile.PlatformAndroid, State: "device"}},
+		},
+	}
+
+	code, stdout, _ := runCLI(t, ctrl, "d", "list")
+	if code != 0 || !strings.Contains(stdout, "Pixel 7") {
+		t.Fatalf("mobi d list output = %q code=%d", stdout, code)
+	}
+
+	code, _, _ = runCLI(t, ctrl, "a", "launch", "com.example")
+	if code != 0 || ctrl.gotLaunchPkg != "com.example" {
+		t.Fatalf("mobi a launch code=%d pkg=%q", code, ctrl.gotLaunchPkg)
+	}
+}
+
+func TestDeviceAliasAllFlag(t *testing.T) {
+	ctrl := &fakeController{
+		result: mobile.ListResult{
+			Ready: 1,
+			Devices: []mobile.Device{
+				{ID: "a1b2", Name: "Pixel 7", Platform: mobile.PlatformAndroid, State: "device"},
+				{ID: "c3d4", Name: "Pixel 7", Platform: mobile.PlatformAndroid, State: "offline"},
+			},
+		},
+	}
+
+	for _, args := range [][]string{{"d", "-a"}, {"device", "-a"}, {"d", "list", "-a"}, {"d", "--all"}} {
+		code, stdout, stderr := runCLI(t, ctrl, args...)
+		if code != 0 {
+			t.Fatalf("%v exit code = %d, stderr=%q", args, code, stderr)
+		}
+		if !strings.Contains(stdout, "offline") {
+			t.Fatalf("%v output = %q, want non-running device", args, stdout)
+		}
+	}
+}
+
+func TestAppAliasRequiresSubcommand(t *testing.T) {
+	code, _, stderr := runCLI(t, &fakeController{}, "a")
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "mobi app: missing subcommand") {
+		t.Fatalf("stderr = %q, want app missing subcommand", stderr)
+	}
+}
+
 func TestSetDevice(t *testing.T) {
 	ctrl := &fakeController{
 		selectDevice: mobile.Device{

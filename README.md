@@ -20,6 +20,9 @@ mobi version                  # print version information
 `mobi device list` marks the selected device with `*`. Set `MOBI_DEVICE=<device-id>`
 to override the saved selection.
 
+Aliases: `mobi d` = `mobi device`, `mobi a` = `mobi app`. `mobi d` or
+`mobi device` with no subcommand is the same as `mobi device list`.
+
 `mobi device start [deviceId]` starts only an Android emulator or iOS simulator; it
 does not launch an app. If `deviceId` is omitted, the selected device is used.
 It resolves generated IDs, names, UDIDs, and Android AVD names; use

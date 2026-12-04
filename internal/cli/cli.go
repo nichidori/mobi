@@ -25,8 +25,8 @@ Usage:
   mobi <command> [flags]
 
 Commands:
-  app         App operations: launch, log, reset, uninstall
-  device      Device operations: list, set, start
+  app (a)     App operations: launch, log, reset, uninstall
+  device (d)  Device operations: list, set, start; no subcommand lists
   version     Print version information
   help        Print this help text
 
@@ -53,18 +53,18 @@ startable. Defaults to --wait and --timeout=2m.
 `
 
 const deviceUsage = `Usage:
-  mobi device list [-a]
-  mobi device set <deviceId>
+  mobi device [list] [-a]                  # also mobi d; no subcommand lists
+  mobi device set <deviceId>               # also mobi d set
   mobi device start [deviceId] [--wait|--no-wait] [--timeout=2m]
 
 Device operations.
 `
 
 const appUsage = `Usage:
-  mobi app launch <packageName>
-  mobi app log <packageName>
-  mobi app reset <packageName>
-  mobi app uninstall <packageName>
+  mobi app launch <packageName>            # also mobi a launch
+  mobi app log <packageName>               # also mobi a log
+  mobi app reset <packageName>             # also mobi a reset
+  mobi app uninstall <packageName>         # also mobi a uninstall
 
 App operations.
 `
@@ -146,9 +146,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 	case "version":
 		fmt.Fprintf(stdout, "mobi %s\n", version.Version)
 		return 0
-	case "app":
+	case "app", "a":
 		return cmdApp(ctx, args[1:], stdout, stderr, ctrl)
-	case "device":
+	case "device", "d":
 		return cmdDevice(ctx, args[1:], stdout, stderr, ctrl)
 	default:
 		fmt.Fprintf(stderr, "mobi: unknown command %q\n\n", args[0])
@@ -159,16 +159,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl cont
 
 func cmdDevice(ctx context.Context, args []string, stdout, stderr io.Writer, ctrl controller) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "mobi device: missing subcommand")
-		fmt.Fprintln(stderr)
-		fmt.Fprint(stderr, deviceUsage)
-		return 2
+		return cmdDevices(ctx, nil, stdout, stderr, ctrl)
 	}
 
 	switch args[0] {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, deviceUsage)
 		return 0
+	case "-a", "--all":
+		return cmdDevices(ctx, args, stdout, stderr, ctrl)
 	case "list":
 		return cmdDevices(ctx, args[1:], stdout, stderr, ctrl)
 	case "set":
