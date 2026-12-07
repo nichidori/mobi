@@ -18,8 +18,9 @@ mobi app reset <packageName>  # clear app data and reset permissions
 mobi version                  # print version information
 ```
 
-`mobi device list` marks the selected device with `*`. Set `MOBI_DEVICE=<device-id>`
-to override the saved selection.
+`mobi device list` marks the selected device with `*` after `STATE`. Set
+`MOBI_DEVICE=<device-id>` to override the saved selection. A selected
+non-running device is shown even though other non-running devices are hidden.
 
 Aliases: `mobi d` = `mobi device`, `mobi a` = `mobi app`. `mobi d` or
 `mobi device` with no subcommand is the same as `mobi device list`.
@@ -38,9 +39,9 @@ with `--timeout=2m`; `--no-wait` returns after the start request. Real hardware
 and physical iOS devices are not startable. `mobi app launch` still does not
 auto-start a device.
 
-Only running devices are listed by default. Use `mobi device list -a` (or
-`mobi device list --all`) to include non-running devices. Devices are sorted by
-platform, name, state, then ID.
+Only running devices are listed by default, plus a selected non-running device.
+Use `mobi device list -a` (or `mobi device list --all`) to include all
+non-running devices. Devices are sorted by platform, name, state, then ID.
 
 `TYPE` distinguishes real hardware (`device`), Android `emulator`, and iOS
 `simulator`. `STATE` uses shared labels on Android and iOS:

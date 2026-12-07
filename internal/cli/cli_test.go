@@ -103,6 +103,19 @@ func (f *fakeController) Log(_ context.Context, pkg string, stdout, stderr io.Wr
 	return f.logDevice, f.logErr
 }
 
+func hasTrailingMarker(output, lastColumn string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.HasSuffix(line, "*") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[len(fields)-2] == lastColumn {
+			return true
+		}
+	}
+	return false
+}
+
 func runCLI(t *testing.T, ctrl controller, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 
@@ -267,7 +280,57 @@ func TestDevicesDefaultsToRunningAndAllFlagIncludesOthers(t *testing.T) {
 	}
 }
 
-func TestDevicesNoRunningDevices(t *testing.T) {
+func TestDevicesIncludesSelectedNonRunningWithMarker(t *testing.T) {
+	ctrl := &fakeController{
+		selected: "c3d4",
+		result: mobile.ListResult{
+			Ready: 1,
+			Devices: []mobile.Device{
+				{ID: "a1b2", Name: "Pixel 7", Platform: mobile.PlatformAndroid, Kind: mobile.KindDevice, State: "device"},
+				{ID: "c3d4", Name: "iPhone 18 Pro", Platform: mobile.PlatformIOS, Kind: mobile.KindSimulator, State: "Shutdown"},
+				{ID: "e5f6", Name: "Pixel 8", Platform: mobile.PlatformAndroid, Kind: mobile.KindDevice, State: "offline"},
+			},
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "device", "list")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+
+	if !strings.Contains(stdout, "iPhone 18 Pro") {
+		t.Fatalf("stdout = %q, want selected non-running device", stdout)
+	}
+	if !hasTrailingMarker(stdout, "stopped") {
+		t.Fatalf("stdout = %q, want * after last column for selected device", stdout)
+	}
+	if strings.Contains(stdout, "e5f6") || strings.Contains(stdout, "Pixel 8") {
+		t.Fatalf("stdout = %q, want unselected non-running devices hidden", stdout)
+	}
+	if strings.Contains(stdout, "No running devices found") {
+		t.Fatalf("stdout = %q, should render selected hidden device table", stdout)
+	}
+}
+
+func TestDevicesSelectedNonRunningWithNoRunningDevices(t *testing.T) {
+	ctrl := &fakeController{
+		selected: "c3d4",
+		result: mobile.ListResult{
+			Ready:   1,
+			Devices: []mobile.Device{{ID: "c3d4", Name: "iPhone 18 Pro", Platform: mobile.PlatformIOS, Kind: mobile.KindSimulator, State: "Shutdown"}},
+		},
+	}
+
+	code, stdout, stderr := runCLI(t, ctrl, "d")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if !hasTrailingMarker(stdout, "stopped") || strings.Contains(stdout, "No running devices found") {
+		t.Fatalf("stdout = %q, want selected stopped device with trailing *", stdout)
+	}
+}
+
+func TestDevicesUnselectedNonRunningRemainsHidden(t *testing.T) {
 	ctrl := &fakeController{
 		result: mobile.ListResult{
 			Ready:   1,

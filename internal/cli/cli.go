@@ -38,8 +38,9 @@ const devicesUsage = `Usage:
   mobi device list [-a]
 
 List connected Android devices, iOS simulators, and physical iOS devices. Only running devices are
-listed by default; use -a or --all to include non-running devices. The selected
-device is marked with *. TYPE is device, emulator, or simulator. STATE uses
+listed by default, plus a selected non-running device; use -a or --all to include
+non-running devices. The selected device is marked with * after STATE. TYPE is
+device, emulator, or simulator. STATE uses
 shared labels across platforms: running, stopped, offline, unauthorized, or
 unknown. Sort order is platform, name, state, then ID.
 `
@@ -260,13 +261,13 @@ func cmdDevices(ctx context.Context, args []string, stdout, stderr io.Writer, ct
 
 	devices := result.Devices
 	if !*all {
-		running := make([]mobile.Device, 0, len(result.Devices))
+		visible := make([]mobile.Device, 0, len(result.Devices))
 		for _, device := range result.Devices {
-			if device.DisplayState() == "running" {
-				running = append(running, device)
+			if device.DisplayState() == "running" || device.ID == selected {
+				visible = append(visible, device)
 			}
 		}
-		devices = running
+		devices = visible
 	}
 	if len(devices) == 0 {
 		fmt.Fprintln(stdout, `No running devices found. Use "mobi device list -a" to list all devices.`)
