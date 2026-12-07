@@ -216,6 +216,179 @@ func TestParseDevicectlDevicesPhysicalIOS(t *testing.T) {
 	}
 }
 
+func TestParseDevicectlDevicesXcode27Properties(t *testing.T) {
+	output := `{
+		"info": {"jsonVersion": 5},
+		"result": {
+			"devices": [
+				{
+					"identifier": "coredevice-id",
+					"hardwareProperties": {
+						"udid": "00008110-001A2B3C4D5E801E",
+						"platform": "iOS",
+						"reality": "physical",
+						"deviceType": "iPhone",
+						"marketingName": "iPhone 16"
+					},
+					"deviceProperties": {"name": "My iPhone", "bootState": "booted"},
+					"connectionProperties": {"pairingState": "paired", "tunnelState": "connected"},
+					"properties": {
+						"hardware": {
+							"udid": "00008110-001A2B3C4D5E801E",
+							"platform": "iOS",
+							"reality": "physical",
+							"deviceType": "iPhone",
+							"marketingName": "iPhone 16"
+						},
+						"connection": {
+							"authenticationType": "manualPairing",
+							"pairingState": "paired",
+							"state": "connected",
+							"transportType": "localNetwork"
+						},
+						"state": {"name": "My iPhone", "bootState": "booted", "developerModeStatus": "enabled"}
+					}
+				}
+			]
+		}
+	}`
+
+	devices, err := parseDevicectlDevices([]byte(output))
+	if err != nil {
+		t.Fatalf("parseDevicectlDevices() error = %v", err)
+	}
+	if len(devices) != 1 {
+		t.Fatalf("len(devices) = %d, want 1: %+v", len(devices), devices)
+	}
+
+	device := devices[0]
+	if device.Serial != "00008110-001A2B3C4D5E801E" {
+		t.Fatalf("Serial = %q, want UDID", device.Serial)
+	}
+	if device.Name != "My iPhone" {
+		t.Fatalf("Name = %q, want My iPhone", device.Name)
+	}
+	if device.DisplayState() != "running" {
+		t.Fatalf("DisplayState() = %q, want running (state = %q)", device.DisplayState(), device.State)
+	}
+	if !device.Usable() {
+		t.Fatal("Usable() = false, want true")
+	}
+}
+
+func TestParseDevicectlDevicesPropertiesOnly(t *testing.T) {
+	output := `{
+		"result": {
+			"devices": [
+				{
+					"identifier": "00008101-000A0C123456001E",
+					"properties": {
+						"connection": {
+							"authenticationType": "manualPairing",
+							"pairingState": "paired",
+							"state": "connected",
+							"transportType": "localNetwork"
+						},
+						"hardware": {
+							"udid": "00008101-000A0C123456001E",
+							"platform": "iOS",
+							"reality": "physical",
+							"deviceType": "iPhone",
+							"marketingName": "iPhone 15 Pro",
+							"productType": "iPhone16,1"
+						},
+						"state": {"bootState": "booted", "name": "Tauri iPhone", "visibilityClass": "default"}
+					},
+					"visibilityClass": "default"
+				}
+			]
+		}
+	}`
+
+	devices, err := parseDevicectlDevices([]byte(output))
+	if err != nil {
+		t.Fatalf("parseDevicectlDevices() error = %v", err)
+	}
+	if len(devices) != 1 {
+		t.Fatalf("len(devices) = %d, want 1: %+v", len(devices), devices)
+	}
+
+	device := devices[0]
+	if device.Serial != "00008101-000A0C123456001E" {
+		t.Fatalf("Serial = %q, want UDID", device.Serial)
+	}
+	if device.Name != "Tauri iPhone" {
+		t.Fatalf("Name = %q, want Tauri iPhone", device.Name)
+	}
+	if device.DisplayState() != "running" {
+		t.Fatalf("DisplayState() = %q, want running (state = %q)", device.DisplayState(), device.State)
+	}
+}
+
+func TestParseDevicectlDevicesKeepsLegacyFieldsMissingFromProperties(t *testing.T) {
+	output := `{
+		"result": {
+			"devices": [
+				{
+					"identifier": "coredevice-id",
+					"hardwareProperties": {
+						"udid": "00008110-001A2B3C4D5E801E",
+						"platform": "iOS",
+						"reality": "physical",
+						"marketingName": "iPad Pro"
+					},
+					"deviceProperties": {"name": "My iPad", "bootState": "booted"},
+					"connectionProperties": {"pairingState": "paired", "tunnelState": "connected"},
+					"properties": {
+						"hardware": {"udid": "00008110-001A2B3C4D5E801E", "platform": "iOS"},
+						"connection": {"pairingState": "paired", "state": "connected"}
+					}
+				}
+			]
+		}
+	}`
+
+	devices, err := parseDevicectlDevices([]byte(output))
+	if err != nil {
+		t.Fatalf("parseDevicectlDevices() error = %v", err)
+	}
+	if len(devices) != 1 {
+		t.Fatalf("len(devices) = %d, want 1: %+v", len(devices), devices)
+	}
+	if devices[0].DisplayState() != "running" {
+		t.Fatalf("DisplayState() = %q, want running (state = %q)", devices[0].DisplayState(), devices[0].State)
+	}
+}
+
+func TestPhysicalState(t *testing.T) {
+	booted := devicectlDeviceProps{BootState: "booted"}
+	tests := []struct {
+		name  string
+		props devicectlDeviceProps
+		conn  devicectlConnProps
+		want  string
+	}{
+		{name: "legacy connected", conn: devicectlConnProps{PairingState: "paired", TunnelState: "connected"}, props: booted, want: "Booted"},
+		{name: "properties connected", conn: devicectlConnProps{PairingState: "paired", State: "connected"}, props: booted, want: "Booted"},
+		{name: "paired without tunnel", conn: devicectlConnProps{PairingState: "paired", TunnelState: "disconnected"}, props: booted, want: "Booted"},
+		{name: "isConnected only", conn: devicectlConnProps{PairingState: "paired", IsConnected: true}, props: booted, want: "Booted"},
+		{name: "unreachable", conn: devicectlConnProps{PairingState: "paired", TunnelState: "unavailable"}, props: booted, want: "offline"},
+		{name: "connecting", conn: devicectlConnProps{PairingState: "paired", State: "connecting"}, props: booted, want: "offline"},
+		{name: "unknown tunnel", conn: devicectlConnProps{PairingState: "paired", TunnelState: "bogus"}, props: booted, want: "offline"},
+		{name: "no connection data", conn: devicectlConnProps{PairingState: "paired"}, props: booted, want: "offline"},
+		{name: "unpaired", conn: devicectlConnProps{PairingState: "unpaired", TunnelState: "connected"}, props: booted, want: "unauthorized"},
+		{name: "shutdown", conn: devicectlConnProps{PairingState: "paired", State: "connected"}, props: devicectlDeviceProps{BootState: "shutdown"}, want: "stopped"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := physicalState(devicectlHardware{}, tt.props, tt.conn); got != tt.want {
+				t.Fatalf("physicalState() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestStartStoppedSimulator(t *testing.T) {
 	runner := &fakeRunner{}
 	device := mobile.Device{

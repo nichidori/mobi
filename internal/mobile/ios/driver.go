@@ -116,16 +116,19 @@ type devicectlResult struct {
 }
 
 type devicectlDevice struct {
-	Identifier           string                 `json:"identifier"`
-	HardwareProperties   devicectlHardware      `json:"hardwareProperties"`
-	DeviceProperties     devicectlDeviceProps   `json:"deviceProperties"`
-	ConnectionProperties devicectlConnProps     `json:"connectionProperties"`
-	Properties           *devicectlPropertiesV3 `json:"properties"`
+	Identifier           string               `json:"identifier"`
+	HardwareProperties   devicectlHardware    `json:"hardwareProperties"`
+	DeviceProperties     devicectlDeviceProps `json:"deviceProperties"`
+	ConnectionProperties devicectlConnProps   `json:"connectionProperties"`
+	Properties           *devicectlProperties `json:"properties"`
 }
 
-type devicectlPropertiesV3 struct {
+// devicectlProperties is the consolidated dictionary introduced with
+// devicectl JSON version 5. Device state lives in "state", not "device".
+type devicectlProperties struct {
 	Hardware   devicectlHardware    `json:"hardware"`
 	Device     devicectlDeviceProps `json:"device"`
+	State      devicectlDeviceProps `json:"state"`
 	Connection devicectlConnProps   `json:"connection"`
 }
 
@@ -149,6 +152,7 @@ type devicectlDeviceProps struct {
 type devicectlConnProps struct {
 	PairingState   string `json:"pairingState"`
 	TunnelState    string `json:"tunnelState"`
+	State          string `json:"state"` // Xcode 27+ replacement for tunnelState
 	IsConnected    bool   `json:"isConnected"`
 	Authentication string `json:"authenticationType"`
 }
@@ -164,16 +168,11 @@ func parseDevicectlDevices(output []byte) ([]mobile.Device, error) {
 		hardware := dev.HardwareProperties
 		deviceProps := dev.DeviceProperties
 		conn := dev.ConnectionProperties
-		if dev.Properties != nil {
-			if !isZeroHardware(dev.Properties.Hardware) {
-				hardware = dev.Properties.Hardware
-			}
-			if !isZeroDeviceProps(dev.Properties.Device) {
-				deviceProps = dev.Properties.Device
-			}
-			if !isZeroConnProps(dev.Properties.Connection) {
-				conn = dev.Properties.Connection
-			}
+		if props := dev.Properties; props != nil {
+			hardware = mergeHardware(hardware, props.Hardware)
+			deviceProps = mergeDeviceProps(deviceProps, props.Device)
+			deviceProps = mergeDeviceProps(deviceProps, props.State)
+			conn = mergeConnProps(conn, props.Connection)
 		}
 
 		if !strings.EqualFold(hardware.Platform, "iOS") {
@@ -208,12 +207,15 @@ func physicalState(hardware devicectlHardware, deviceProps devicectlDeviceProps,
 		return "offline"
 	}
 
-	if !conn.IsConnected && strings.ToLower(strings.TrimSpace(conn.TunnelState)) != "connected" {
+	// devicectl opens a tunnel on demand, so "disconnected" is still usable.
+	// Only "unavailable"/"connecting" mean the device cannot be reached.
+	tunnel := strings.ToLower(strings.TrimSpace(firstNonEmpty(conn.State, conn.TunnelState)))
+	switch tunnel {
+	case "", "connected", "available", "disconnected":
+	default:
 		return "offline"
 	}
-
-	tunnel := strings.ToLower(strings.TrimSpace(conn.TunnelState))
-	if tunnel != "" && tunnel != "connected" {
+	if tunnel == "" && !conn.IsConnected {
 		return "offline"
 	}
 
@@ -225,16 +227,32 @@ func physicalState(hardware devicectlHardware, deviceProps devicectlDeviceProps,
 	return "Booted"
 }
 
-func isZeroHardware(h devicectlHardware) bool {
-	return h.UDID == "" && h.Name == "" && h.Platform == "" && h.Reality == "" && h.DeviceType == "" && h.MarketingName == ""
+func mergeHardware(base, over devicectlHardware) devicectlHardware {
+	base.UDID = firstNonEmpty(over.UDID, base.UDID)
+	base.Name = firstNonEmpty(over.Name, base.Name)
+	base.Platform = firstNonEmpty(over.Platform, base.Platform)
+	base.Reality = firstNonEmpty(over.Reality, base.Reality)
+	base.DeviceType = firstNonEmpty(over.DeviceType, base.DeviceType)
+	base.MarketingName = firstNonEmpty(over.MarketingName, base.MarketingName)
+	base.DDIServicesAvailable = base.DDIServicesAvailable || over.DDIServicesAvailable
+	return base
 }
 
-func isZeroDeviceProps(p devicectlDeviceProps) bool {
-	return p.Name == "" && p.BootState == "" && p.DeveloperModeStatus == "" && !p.DDIServicesAvailable
+func mergeDeviceProps(base, over devicectlDeviceProps) devicectlDeviceProps {
+	base.Name = firstNonEmpty(over.Name, base.Name)
+	base.BootState = firstNonEmpty(over.BootState, base.BootState)
+	base.DeveloperModeStatus = firstNonEmpty(over.DeveloperModeStatus, base.DeveloperModeStatus)
+	base.DDIServicesAvailable = base.DDIServicesAvailable || over.DDIServicesAvailable
+	return base
 }
 
-func isZeroConnProps(p devicectlConnProps) bool {
-	return p.PairingState == "" && p.TunnelState == "" && !p.IsConnected && p.Authentication == ""
+func mergeConnProps(base, over devicectlConnProps) devicectlConnProps {
+	base.PairingState = firstNonEmpty(over.PairingState, base.PairingState)
+	base.TunnelState = firstNonEmpty(over.TunnelState, base.TunnelState)
+	base.State = firstNonEmpty(over.State, base.State)
+	base.IsConnected = base.IsConnected || over.IsConnected
+	base.Authentication = firstNonEmpty(over.Authentication, base.Authentication)
+	return base
 }
 
 func firstNonEmpty(values ...string) string {
