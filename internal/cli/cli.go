@@ -26,7 +26,7 @@ Usage:
 
 Commands:
   app (a)     App operations: launch, log, reset, uninstall
-  device (d)  Device operations: list, set, start, stop; no subcommand lists
+  device (d)  Device operations: list, set, start, stop (default: list)
   version     Print version information
   help        Print this help text
 
@@ -37,25 +37,22 @@ Flags:
 const devicesUsage = `Usage:
   mobi device list [-a]
 
-List connected Android devices, iOS simulators, and physical iOS devices. Only running devices are
-listed by default, plus a selected non-running device; use -a or --all to include
-non-running devices. The selected device is marked with * after STATE. TYPE is
-device, emulator, or simulator. STATE uses
-shared labels across platforms: running, stopped, offline, unauthorized, or
-unknown. Sort order is platform, name, state, then ID.
+List Android devices, iOS simulators, and physical iOS devices. Only running
+devices are shown by default; use -a or --all to include non-running devices.
+The selected device is marked with * after STATE. TYPE is device, emulator, or
+simulator; STATE is running, stopped, offline, unauthorized, or unknown.
 `
 
 const startUsage = `Usage:
   mobi device start [deviceId] [--wait|--no-wait] [--timeout=2m]
 
-Start an Android emulator or iOS simulator. Does not launch an app. If
-deviceId is omitted, the selected device is used. Real hardware is not
-startable. Defaults to --wait and --timeout=2m.
+Start an Android emulator or iOS simulator. Uses the selected device if
+deviceId is omitted. Defaults to --wait with a 2 minute timeout.
 `
 
 const deviceUsage = `Usage:
-  mobi device [list] [-a]                  # also mobi d; no subcommand lists
-  mobi device set <deviceId>               # also mobi d set
+  mobi device [list] [-a]
+  mobi device set <deviceId>
   mobi device start [deviceId] [--wait|--no-wait] [--timeout=2m]
   mobi device stop [deviceId] [--wait|--no-wait] [--timeout=2m]
 
@@ -63,10 +60,10 @@ Device operations.
 `
 
 const appUsage = `Usage:
-  mobi app launch <packageName>            # also mobi a launch
-  mobi app log <packageName>               # also mobi a log
-  mobi app reset <packageName>             # also mobi a reset
-  mobi app uninstall <packageName>         # also mobi a uninstall
+  mobi app launch <packageName>
+  mobi app log <packageName>
+  mobi app reset <packageName>
+  mobi app uninstall <packageName>
 
 App operations.
 `
@@ -74,9 +71,8 @@ App operations.
 const stopUsage = `Usage:
   mobi device stop [deviceId] [--wait|--no-wait] [--timeout=2m]
 
-Stop an Android emulator or iOS simulator. Does not reset or uninstall an app.
-If deviceId is omitted, the selected device is used. Real hardware is not
-stoppable. Defaults to --wait and --timeout=2m.
+Stop an Android emulator or iOS simulator. Uses the selected device if
+deviceId is omitted. Defaults to --wait with a 2 minute timeout.
 `
 
 const setUsage = `Usage:
@@ -88,31 +84,27 @@ Set the device used by subsequent commands.
 const launchUsage = `Usage:
   mobi app launch <packageName>
 
-Launch an app on the selected device. On Android this is a package name; on
-iOS Simulator it is a bundle identifier.
+Launch an app on the selected device (Android package or iOS bundle ID).
 `
 
 const uninstallUsage = `Usage:
   mobi app uninstall <packageName>
 
-Uninstall an app from the selected device. On Android this is a package name;
-on iOS Simulator it is a bundle identifier.
+Uninstall an app from the selected device (Android package or iOS bundle ID).
 `
 
 const logUsage = `Usage:
   mobi app log <packageName>
 
-Stream logs from an app on the selected device until interrupted. On Android
-this is a package name; on iOS Simulator it is a bundle identifier.
+Stream logs from an app on the selected device (Android package or iOS bundle
+ID).
 `
 
 const resetUsage = `Usage:
   mobi app reset <packageName>
 
-Clear app data and reset permissions on the selected device. On Android this
-is a package name; on iOS Simulator it is a bundle identifier. iOS Simulator
-reset clears the app data container and simctl-managed privacy permissions;
-keychain and app group data are not cleared.
+Clear app data and reset permissions on the selected device (Android package or
+iOS bundle ID). On iOS Simulator, keychain and app group data are not cleared.
 `
 
 type controller interface {
