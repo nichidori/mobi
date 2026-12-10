@@ -110,7 +110,9 @@ const resetUsage = `Usage:
   mobi app reset <packageName>
 
 Clear app data and reset permissions on the selected device. On Android this
-is a package name; on iOS Simulator it is a bundle identifier.
+is a package name; on iOS Simulator it is a bundle identifier. iOS Simulator
+reset clears the app data container and simctl-managed privacy permissions;
+keychain and app group data are not cleared.
 `
 
 type controller interface {

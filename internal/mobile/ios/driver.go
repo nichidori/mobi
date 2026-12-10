@@ -523,7 +523,21 @@ func simctlSaysNotInstalled(msg string) bool {
 	return false
 }
 
-// Reset clears bundleID data and privacy permissions on a booted simulator.
+const containerMetadataFile = ".com.apple.mobile_container_manager.metadata.plist"
+
+// freshInstallDataDirs is the data container layout iOS creates at install
+// time. iOS does not recreate these directories on relaunch, so clearing must
+// restore them or apps that rely on them (for example tmp for downloads) fail.
+var freshInstallDataDirs = []string{
+	"Documents",
+	"Library/Caches",
+	"Library/Preferences",
+	"SystemData",
+	"tmp",
+}
+
+// Reset clears bundleID's data container and privacy permissions on a booted
+// simulator.
 func (d *Driver) Reset(ctx context.Context, device mobile.Device, bundleID string) (mobile.ResetReport, error) {
 	var report mobile.ResetReport
 	if isPhysicalIOS(device) {
@@ -536,10 +550,27 @@ func (d *Driver) Reset(ctx context.Context, device mobile.Device, bundleID strin
 		return report, fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
 	}
 
-	// Best effort: the app may not be running.
-	_, _, _ = d.runner.Run(ctx, "xcrun", "simctl", "terminate", device.Serial, bundleID)
+	// simctl privacy exits successfully without changing anything for a bundle
+	// that is not installed, so verify installation before reporting success.
+	installed, err := d.simulatorAppInstalled(ctx, device, bundleID)
+	if err != nil {
+		return report, err
+	}
+	if !installed {
+		return report, fmt.Errorf("%s is not installed on %s (%s)", bundleID, device.Name, device.ID)
+	}
 
-	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "privacy", device.Serial, "reset", "all", bundleID)
+	// Best effort: the app may not be running. simctl signals that case as an
+	// error, so ignore only those errors and surface real termination failures.
+	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "terminate", device.Serial, bundleID)
+	if err != nil && !simctlSaysNothingToTerminate(string(stderr)) {
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return report, fmt.Errorf("simctl terminate: %s", msg)
+		}
+		return report, fmt.Errorf("simctl terminate: %w", err)
+	}
+
+	_, stderr, err = d.runner.Run(ctx, "xcrun", "simctl", "privacy", device.Serial, "reset", "all", bundleID)
 	if err != nil {
 		if msg := strings.TrimSpace(string(stderr)); msg != "" {
 			return report, fmt.Errorf("simctl privacy: %s", msg)
@@ -560,6 +591,20 @@ func (d *Driver) Reset(ctx context.Context, device mobile.Device, bundleID strin
 	}
 	report.DataCleared = true
 	return report, nil
+}
+
+func simctlSaysNothingToTerminate(stderr string) bool {
+	lower := strings.ToLower(stderr)
+	for _, marker := range []string{
+		"found nothing to terminate",
+		"not currently running",
+		"no such process",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func purgeContainer(container, udid string) error {
@@ -588,9 +633,37 @@ func purgeContainer(container, udid string) error {
 		return fmt.Errorf("clear data: read container: %w", err)
 	}
 	for _, entry := range entries {
+		// The metadata file binds the container to its bundle. Removing it
+		// orphans the container and breaks subsequent resets and launches.
+		if entry.Name() == containerMetadataFile {
+			continue
+		}
 		if err := os.RemoveAll(filepath.Join(resolved, entry.Name())); err != nil {
 			return fmt.Errorf("clear data: remove %s: %w", entry.Name(), err)
 		}
 	}
+	for _, dir := range freshInstallDataDirs {
+		if err := os.MkdirAll(filepath.Join(resolved, filepath.FromSlash(dir)), 0o755); err != nil {
+			return fmt.Errorf("clear data: recreate %s: %w", dir, err)
+		}
+	}
+	if err := verifyContainerCleared(resolved); err != nil {
+		return fmt.Errorf("clear data: %w", err)
+	}
 	return nil
+}
+
+func verifyContainerCleared(container string) error {
+	return filepath.WalkDir(container, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if path == filepath.Join(container, containerMetadataFile) {
+			return nil
+		}
+		return fmt.Errorf("app data remains at %s", path)
+	})
 }

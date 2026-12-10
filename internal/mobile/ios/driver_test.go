@@ -707,22 +707,35 @@ func TestResetBootedSimulator(t *testing.T) {
 	udid := "AAAA"
 	container := filepath.Join(t.TempDir(), "CoreSimulator", "Devices", udid,
 		"data", "Containers", "Data", "Application", "APP")
-	if err := os.MkdirAll(container, 0o755); err != nil {
-		t.Fatal(err)
+	files := map[string]string{
+		containerMetadataFile:                   "metadata",
+		"Documents/data.db":                     "x",
+		"Library/Preferences/com.example.plist": "x",
+		"tmp/scratch":                           "x",
 	}
-	if err := os.WriteFile(filepath.Join(container, "data.db"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
+	for name, content := range files {
+		path := filepath.Join(container, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	runner := &fakeRunner{}
 	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
 		switch {
 		case hasArg(args, "terminate"):
-			return nil, nil, nil
+			// The app is not running; this must not abort the reset.
+			return nil, []byte("found nothing to terminate\n"), errors.New("exit status 3")
 		case hasArg(args, "privacy"):
 			return nil, nil, nil
 		case hasArg(args, "get_app_container"):
-			return []byte(container + "\n"), nil, nil
+			if hasArg(args, "data") {
+				return []byte(container + "\n"), nil, nil
+			}
+			return []byte("/tmp/MyApp.app\n"), nil, nil
 		default:
 			return nil, nil, errors.New("unexpected command")
 		}
@@ -738,14 +751,67 @@ func TestResetBootedSimulator(t *testing.T) {
 	if report.PermissionsReset != -1 {
 		t.Errorf("PermissionsReset = %d, want -1", report.PermissionsReset)
 	}
-	if _, err := os.Stat(filepath.Join(container, "data.db")); !os.IsNotExist(err) {
-		t.Errorf("data.db still exists, stat error = %v", err)
+	if data, err := os.ReadFile(filepath.Join(container, containerMetadataFile)); err != nil || string(data) != "metadata" {
+		t.Errorf("metadata = %q, %v; want preserved", data, err)
 	}
-	if _, err := os.Stat(container); err != nil {
-		t.Errorf("container dir should remain: %v", err)
+	for _, dir := range freshInstallDataDirs {
+		entries, err := os.ReadDir(filepath.Join(container, filepath.FromSlash(dir)))
+		if err != nil {
+			t.Errorf("fresh-install dir %s missing: %v", dir, err)
+			continue
+		}
+		if len(entries) != 0 {
+			t.Errorf("%s contains %d entries, want empty", dir, len(entries))
+		}
 	}
-	if len(runner.gotCalls) != 3 {
-		t.Fatalf("commands = %v, want 3 calls", runner.gotCalls)
+	want := [][]string{
+		{"xcrun", "simctl", "get_app_container", "AAAA", "com.example"},
+		{"xcrun", "simctl", "terminate", "AAAA", "com.example"},
+		{"xcrun", "simctl", "privacy", "AAAA", "reset", "all", "com.example"},
+		{"xcrun", "simctl", "get_app_container", "AAAA", "com.example", "data"},
+	}
+	if !reflect.DeepEqual(runner.gotCalls, want) {
+		t.Fatalf("commands = %v, want %v", runner.gotCalls, want)
+	}
+}
+
+func TestResetNotInstalled(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "get_app_container") {
+			return nil, []byte("The operation couldn't be completed. No such file or directory\n"), errors.New("exit status 2")
+		}
+		return nil, nil, errors.New("unexpected command")
+	}
+
+	_, err := New(runner).Reset(context.Background(), testSimulator(), "missing.app")
+	if err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Fatalf("Reset() error = %v, want not installed error", err)
+	}
+	if len(runner.gotCalls) != 1 {
+		t.Fatalf("commands = %v, want only the installation check", runner.gotCalls)
+	}
+}
+
+func TestResetTerminateFailure(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "get_app_container"):
+			return []byte("/tmp/MyApp.app\n"), nil, nil
+		case hasArg(args, "terminate"):
+			return nil, []byte("Simulator device failed to terminate com.example.\n"), errors.New("exit status 3")
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	_, err := New(runner).Reset(context.Background(), testSimulator(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "simctl terminate") {
+		t.Fatalf("Reset() error = %v, want terminate error", err)
+	}
+	if len(runner.gotCalls) != 2 {
+		t.Fatalf("commands = %v, want installation check and terminate", runner.gotCalls)
 	}
 }
 
@@ -776,7 +842,10 @@ func TestResetRejectsUnsafeContainer(t *testing.T) {
 		case hasArg(args, "terminate"), hasArg(args, "privacy"):
 			return nil, nil, nil
 		case hasArg(args, "get_app_container"):
-			return []byte(dir + "\n"), nil, nil
+			if hasArg(args, "data") {
+				return []byte(dir + "\n"), nil, nil
+			}
+			return []byte("/tmp/MyApp.app\n"), nil, nil
 		default:
 			return nil, nil, errors.New("unexpected command")
 		}
@@ -794,10 +863,14 @@ func TestResetRejectsUnsafeContainer(t *testing.T) {
 func TestResetPrivacyFailure(t *testing.T) {
 	runner := &fakeRunner{}
 	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
-		if hasArg(args, "terminate") {
+		switch {
+		case hasArg(args, "get_app_container"):
+			return []byte("/tmp/MyApp.app\n"), nil, nil
+		case hasArg(args, "terminate"):
 			return nil, nil, nil
+		default:
+			return nil, []byte("privacy reset failed\n"), errors.New("exit status 1")
 		}
-		return nil, []byte("privacy reset failed\n"), errors.New("exit status 1")
 	}
 
 	_, err := New(runner).Reset(context.Background(), testSimulator(), "com.example")

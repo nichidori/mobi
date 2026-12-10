@@ -59,6 +59,11 @@ The raw platform state is still preserved internally for readiness checks.
 it follows the app process across restarts. On iOS Simulator it streams unified
 logging (`os_log`/`Logger` and `NSLog`), but not Swift `print()`/stdout.
 
+`mobi app reset` on iOS Simulator clears the app's data container, keeps the
+fresh-install directory layout, and resets privacy permissions managed by
+`simctl`. Keychain items, app group containers, and permissions not managed by
+`simctl` (such as camera or Face ID) are not reset.
+
 Physical iOS devices are supported on macOS with Xcode 15+ `xcrun devicectl`
 when paired, trusted, unlocked as required, and provisioned. `mobi app launch` and
 `mobi app uninstall` work on physical iOS devices. `mobi app reset` and `mobi app log`
