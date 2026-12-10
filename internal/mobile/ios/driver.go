@@ -439,7 +439,7 @@ func (d *Driver) bundleExecutable(ctx context.Context, appPath string) (string, 
 	return executable, nil
 }
 
-// Uninstall removes bundleID from a simulator or physical iOS device.
+// Uninstall removes bundleID from a booted simulator or ready physical iOS device.
 func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, bundleID string) error {
 	if _, err := d.runner.LookPath("xcrun"); err != nil {
 		return fmt.Errorf("xcrun not found in PATH: iOS support requires macOS with Xcode")
@@ -459,6 +459,18 @@ func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, bundleID s
 		return nil
 	}
 
+	if device.State != "Booted" {
+		return fmt.Errorf("device %s is %q; run \"xcrun simctl boot %s\" first", device.Name, device.State, device.Serial)
+	}
+
+	installed, err := d.simulatorAppInstalled(ctx, device, bundleID)
+	if err != nil {
+		return err
+	}
+	if !installed {
+		return fmt.Errorf("%s is not installed on %s (%s)", bundleID, device.Name, device.ID)
+	}
+
 	_, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "uninstall", device.Serial, bundleID)
 	if err != nil {
 		if msg := strings.TrimSpace(string(stderr)); msg != "" {
@@ -466,7 +478,49 @@ func (d *Driver) Uninstall(ctx context.Context, device mobile.Device, bundleID s
 		}
 		return fmt.Errorf("simctl uninstall: %w", err)
 	}
+
+	installed, err = d.simulatorAppInstalled(ctx, device, bundleID)
+	if err != nil {
+		return err
+	}
+	if installed {
+		return fmt.Errorf("%s is still installed on %s (%s) after simctl uninstall", bundleID, device.Name, device.ID)
+	}
 	return nil
+}
+
+// simulatorAppInstalled reports whether bundleID has an app container on the
+// simulator. simctl exits non-zero when the bundle is not installed.
+func (d *Driver) simulatorAppInstalled(ctx context.Context, device mobile.Device, bundleID string) (bool, error) {
+	stdout, stderr, err := d.runner.Run(ctx, "xcrun", "simctl", "get_app_container", device.Serial, bundleID)
+	if err == nil {
+		return strings.TrimSpace(string(stdout)) != "", nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, ctxErr
+	}
+	msg := strings.TrimSpace(string(stderr))
+	if msg == "" || simctlSaysNotInstalled(msg) {
+		return false, nil
+	}
+	return false, fmt.Errorf("simctl get_app_container: %s", msg)
+}
+
+func simctlSaysNotInstalled(msg string) bool {
+	lower := strings.ToLower(msg)
+	for _, marker := range []string{
+		"no such file or directory",
+		"not installed",
+		"no such application",
+		"invalid bundle identifier",
+		"could not find",
+		"unknown app",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // Reset clears bundleID data and privacy permissions on a booted simulator.

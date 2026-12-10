@@ -577,57 +577,120 @@ func TestLaunchFailureIncludesStderr(t *testing.T) {
 
 func TestUninstallBootedSimulator(t *testing.T) {
 	runner := &fakeRunner{}
-	device := mobile.Device{
-		Name:     "iPhone 15",
-		Platform: mobile.PlatformIOS,
-		Serial:   "AAAA",
-		State:    "Booted",
+	checks := 0
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "get_app_container"):
+			checks++
+			if checks == 1 {
+				return []byte("/tmp/MyApp.app\n"), nil, nil
+			}
+			return nil, []byte("The operation couldn't be completed. No such file or directory\n"), errors.New("exit status 2")
+		case hasArg(args, "uninstall"):
+			return nil, nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
 	}
 
-	if err := New(runner).Uninstall(context.Background(), device, "com.example"); err != nil {
+	if err := New(runner).Uninstall(context.Background(), testSimulator(), "com.example"); err != nil {
 		t.Fatalf("Uninstall() error = %v", err)
 	}
-	if runner.gotName != "xcrun" {
-		t.Errorf("command = %q, want xcrun", runner.gotName)
+	want := [][]string{
+		{"xcrun", "simctl", "get_app_container", "AAAA", "com.example"},
+		{"xcrun", "simctl", "uninstall", "AAAA", "com.example"},
+		{"xcrun", "simctl", "get_app_container", "AAAA", "com.example"},
 	}
-	wantArgs := []string{"simctl", "uninstall", "AAAA", "com.example"}
-	if !reflect.DeepEqual(runner.gotArgs, wantArgs) {
-		t.Errorf("args = %v, want %v", runner.gotArgs, wantArgs)
+	if !reflect.DeepEqual(runner.gotCalls, want) {
+		t.Fatalf("commands = %v, want %v", runner.gotCalls, want)
 	}
 }
 
 func TestUninstallShutdownSimulator(t *testing.T) {
+	device := testSimulator()
+	device.State = "Shutdown"
 	runner := &fakeRunner{}
-	device := mobile.Device{
-		Name:     "iPhone 15",
-		Platform: mobile.PlatformIOS,
-		Serial:   "AAAA",
-		State:    "Shutdown",
+
+	err := New(runner).Uninstall(context.Background(), device, "com.example")
+	if err == nil || !strings.Contains(err.Error(), "simctl boot") {
+		t.Fatalf("Uninstall() error = %v, want boot hint", err)
+	}
+	if len(runner.gotCalls) != 0 {
+		t.Fatalf("commands = %v, want none", runner.gotCalls)
+	}
+}
+
+func TestUninstallNotInstalled(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "get_app_container") {
+			return nil, []byte("The operation couldn't be completed. No such file or directory\n"), errors.New("exit status 2")
+		}
+		return nil, nil, errors.New("unexpected command")
 	}
 
-	if err := New(runner).Uninstall(context.Background(), device, "com.example"); err != nil {
-		t.Fatalf("Uninstall() error = %v, want shutdown uninstall to work", err)
+	err := New(runner).Uninstall(context.Background(), testSimulator(), "missing.app")
+	if err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Fatalf("Uninstall() error = %v, want not installed error", err)
 	}
-	if runner.gotName != "xcrun" {
-		t.Errorf("command = %q, want xcrun", runner.gotName)
+	if len(runner.gotCalls) != 1 {
+		t.Fatalf("commands = %v, want only the installation check", runner.gotCalls)
+	}
+}
+
+func TestUninstallStillInstalled(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "get_app_container"):
+			return []byte("/tmp/MyApp.app\n"), nil, nil
+		case hasArg(args, "uninstall"):
+			return nil, nil, nil
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
+	}
+
+	err := New(runner).Uninstall(context.Background(), testSimulator(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "still installed") {
+		t.Fatalf("Uninstall() error = %v, want still installed error", err)
+	}
+	if len(runner.gotCalls) != 3 {
+		t.Fatalf("commands = %v, want 3 calls", runner.gotCalls)
 	}
 }
 
 func TestUninstallFailureIncludesStderr(t *testing.T) {
-	runner := &fakeRunner{
-		runErr: errors.New("exit status 1"),
-		stderr: []byte("No such file or directory\n"),
-	}
-	device := mobile.Device{
-		Name:     "iPhone 15",
-		Platform: mobile.PlatformIOS,
-		Serial:   "AAAA",
-		State:    "Booted",
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		switch {
+		case hasArg(args, "get_app_container"):
+			return []byte("/tmp/MyApp.app\n"), nil, nil
+		case hasArg(args, "uninstall"):
+			return nil, []byte("No such file or directory\n"), errors.New("exit status 1")
+		default:
+			return nil, nil, errors.New("unexpected command")
+		}
 	}
 
-	err := New(runner).Uninstall(context.Background(), device, "missing.app")
+	err := New(runner).Uninstall(context.Background(), testSimulator(), "missing.app")
 	if err == nil || !strings.Contains(err.Error(), "No such file or directory") {
 		t.Fatalf("Uninstall() error = %v, want stderr message", err)
+	}
+}
+
+func TestUninstallContainerCheckFailure(t *testing.T) {
+	runner := &fakeRunner{}
+	runner.runFn = func(_ string, args ...string) ([]byte, []byte, error) {
+		if hasArg(args, "get_app_container") {
+			return nil, []byte("Unable to lookup in current state: Shutdown\n"), errors.New("exit status 149")
+		}
+		return nil, nil, errors.New("unexpected command")
+	}
+
+	err := New(runner).Uninstall(context.Background(), testSimulator(), "com.example")
+	if err == nil || !strings.Contains(err.Error(), "Unable to lookup") {
+		t.Fatalf("Uninstall() error = %v, want container check error", err)
 	}
 }
 
