@@ -19,7 +19,7 @@ import (
 	"github.com/nichidori/mobi/internal/version"
 )
 
-const usage = `mobi is a command line tool for controlling mobile devices.
+const usage = `mobi is a command line tool for controlling Android and iOS devices.
 
 Usage:
   mobi <command> [flags]
