@@ -2,4 +2,4 @@
 package version
 
 // Version is overridden at build time via -ldflags.
-var Version = "0.5.2"
+var Version = "0.5.3"
